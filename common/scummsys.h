@@ -529,6 +529,4 @@ namespace std {
 
 #endif
 
-#include "common/forbidden.h"
-
 #endif

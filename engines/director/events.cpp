@@ -125,11 +125,14 @@ void DirectorEngine::processEventQUIT() {
 		_mixer->pauseAll(true);
 
 		int result = dialog.runModal();
-		if (result == GUI::kMessageOK)
+		if (result == GUI::kMessageOK) {
 			_stage->getCurrentMovie()->getScore()->_playState = kPlayStopped;
+			quitGame();
+		}
 		_mixer->pauseAll(false);
 	} else {
 		_stage->getCurrentMovie()->getScore()->_playState = kPlayStopped;
+		quitGame();
 	}
 }
 

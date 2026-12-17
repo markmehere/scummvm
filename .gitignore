@@ -318,3 +318,10 @@ __pycache__/
 #Ignore Claude instruction files
 CLAUDE.md
 .claude
+
+osmo
+testbed/TESTBED
+testbed/test.config
+testbed/testbed.config
+testbed/testbed.out
+out.txt

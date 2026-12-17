@@ -2470,7 +2470,7 @@ static const DirectorGameDescription gameDescriptions[] = {
 	WINGAME1("cutemachine", "Windows 95", "clickhere.exe", "3460ad87d2ba57104e2810a77b53c220", 1396405, 500),
 
 #undef SUPPORT_STATUS
-#define SUPPORT_STATUS ADGF_UNSTABLE
+#define SUPPORT_STATUS ADGF_NO_FLAGS
 
 //////////////////////////////////////////////////
 //

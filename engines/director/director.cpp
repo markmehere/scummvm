@@ -24,6 +24,7 @@
 
 #include "common/config-manager.h"
 #include "common/debug-channels.h"
+#include "common/events.h"
 #include "common/tokenizer.h"
 
 #include "graphics/macgui/macwindowmanager.h"
@@ -40,6 +41,8 @@
 #include "director/window.h"
 #include "director/lingo/lingo-profiler.h"
 #include "director/debugger/debugtools.h"
+
+// #include "hc/hc.h"
 
 /**
  * When detection is compiled dynamically, directory globs end up in detection plugin and
@@ -266,6 +269,98 @@ void renderPendingWindow() { }
 Common::Error DirectorEngine::run() {
 	debug("Starting v%d Director game", getVersion());
 
+	// Muse ember's initial exploratory changes begin
+	debug("Start movie %s", Common::Path(_gameDescription->desc.filesDescriptions[0].fileName).toString(g_director->_dirSeparator).c_str());
+
+	// osmo: movies in the EXE folder to browse through (click, or when one ends)
+	Common::Array<Common::String> browseMovies;
+	Common::Array<Common::String> browseExcluded;
+	int browseIndex = -1;
+	Common::Array<Common::Path> hcStackPaths;
+	// Common::Array<MCStack *> hcStacks;
+
+	if (_gameDescription->desc.gameId == Common::String("osmo")) {
+		Common::Path rawPath(_gameDescription->desc.filesDescriptions[0].fileName);
+		Common::Archive *container = nullptr; // CHANGED: capture owning archive
+		Common::ArchiveMemberPtr member = SearchMan.getMember(rawPath, &container); // CHANGED: container overload
+		if (!member || !container) {
+			debug("osmo browse: SearchMan cannot find %s", rawPath.toString(g_director->_dirSeparator).c_str());
+		} else {
+			Common::Path arcPath = member->getPathInArchive();
+			Common::Path parentPath = arcPath.getParent();
+			debug("osmo browse: found in archive as %s", arcPath.toString('/').c_str());
+			Common::Array<Common::String> siblings;
+			if (container->getChildren(parentPath, siblings, Common::Archive::kListAll, false)) { // CHANGED: container, not SearchMan
+				for (uint i = 0; i < siblings.size(); ++i) {
+					// Archive paths always use '/', and getChildren() returns
+					// plain names, so Common::Path handles every platform here;
+					// no hand-rolled separator scanning.
+					Common::String name = Common::Path(siblings[i]).baseName();
+
+					Common::ArchiveMemberPtr child = container->getMember(parentPath.join(name));
+					const char *excludedReason = nullptr;
+					if (child && child->isDirectory()) {
+						excludedReason = "directory";
+					} else if (name.equalsIgnoreCase("MacroMind Player") || name.equalsIgnoreCase("Macromedia Player")) {
+						excludedReason = "player application, not a movie";
+					} else if (name.hasPrefix("CO")) {
+						// Case-sensitive on purpose: "coconut" is a movie, "CO.1" is not.
+						excludedReason = "'CO' prefix (shared data, not a standalone movie)";
+
+						hcStackPaths.push_back(parentPath.join(name));
+
+					} else if (name.contains(".")) {
+						excludedReason = "'.' in name";
+					}
+
+					if (excludedReason) {
+						browseExcluded.push_back(Common::String::format("'%s' (%s)", siblings[i].c_str(), excludedReason));
+					} else {
+						browseMovies.push_back(siblings[i]);
+					}
+				}
+				Common::sort(browseMovies.begin(), browseMovies.end());
+				Common::sort(browseExcluded.begin(), browseExcluded.end());
+
+				// Where does browsing start? Match the file that will actually
+				// be loaded (the archive member found above, or the description
+				// file name) against the browse list. No match means the intro
+				// is loaded by the player itself, and browsing starts at the
+				// first entry. Either way the advance loop wraps around, so a
+				// mid-list start no longer makes the earlier movies unreachable.
+				Common::String startCandidates[2];
+				startCandidates[0] = arcPath.baseName();
+				startCandidates[1] = Common::Path(_gameDescription->desc.filesDescriptions[0].fileName, _dirSeparator).baseName();
+				for (uint c = 0; c < 2 && browseIndex < 0; ++c) {
+					for (uint i = 0; i < browseMovies.size(); ++i) {
+						if (Common::Path(browseMovies[i]).baseName().equalsIgnoreCase(startCandidates[c])) {
+							browseIndex = (int)i;
+							break;
+						}
+					}
+				}
+
+				// Print the verdict for every file, in playback order: playback
+				// starts just after browseIndex and wraps around the list.
+				debug("osmo browse: %d files in '%s': %d in, %d out; start movie '%s' is browse #%d",
+				      siblings.size(), parentPath.toString('/').c_str(), browseMovies.size(), browseExcluded.size(),
+				      startCandidates[0].c_str(), browseIndex + 1);
+				for (uint play = 1; play <= browseMovies.size(); ++play) {
+					int idx = (browseIndex + (int)play) % (int)browseMovies.size();
+					debug("osmo browse: play %3d/%d IN  '%s'", play, browseMovies.size(), browseMovies[idx].c_str());
+				}
+				for (uint i = 0; i < browseExcluded.size(); ++i) {
+					debug("osmo browse:          OUT %s", browseExcluded[i].c_str());
+				}
+				if (browseIndex < 0)
+					debug("osmo browse: start movie is not in the browse list, first click/end plays play #1");
+			} else {
+				debug("osmo browse: getChildren failed for parent '%s'", parentPath.toString('/').c_str());
+			}
+		}
+	}
+	// Muse ember's initial exploratory changes end
+
 	// We want to avoid GUI errors for buildbot, because they hang it
 	if (debugChannelSet(-1, kDebugFewFramesOnly))
 		Common::setErrorHandler(buildbotErrorHandler);
@@ -354,6 +449,34 @@ Common::Error DirectorEngine::run() {
 	if (err.getCode() != Common::kNoError)
 		return err;
 
+	// Import the CO HyperCard stacks found while browsing, now that the
+	// initial movie (and the machinery it needs) is loaded.
+	/*
+	for (uint i = 0; i < hcStackPaths.size(); ++i) {
+		Common::ArchiveMemberPtr member = SearchMan.getMember(hcStackPaths[i]);
+		Common::SeekableReadStream *stream = member ? member->createReadStream() : nullptr;
+		if (!stream) {
+			debug("osmo hc_import: cannot open '%s'", hcStackPaths[i].toString('/').c_str());
+			continue;
+		}
+		uint32 size = stream->size();
+		byte *data = (byte *)malloc(size);
+		if (!data || stream->read(data, size) != size) {
+			free(data);
+			delete stream;
+			debug("osmo hc_import: cannot read '%s' (%d bytes)", hcStackPaths[i].toString('/').c_str(), size);
+			continue;
+		}
+		delete stream;
+		MCStack *stack = nullptr;
+		IO_stat stat = hc_import_buffer(hcStackPaths[i].toString('/').c_str(), data, size, stack);
+		debug("osmo hc_import: '%s' (%d bytes) stat=%d stack=%p", hcStackPaths[i].toString('/').c_str(), size, (int)stat, (void *)stack);
+		free(data);
+		if (stack)
+			hcStacks.push_back(stack); // kept for the session; stack cleanup is not wired up yet
+	}
+	*/
+
 	if (debugChannelSet(-1, kDebugConsole)) {
 		g_debugger->attach();
 		g_system->updateScreen();
@@ -370,13 +493,54 @@ Common::Error DirectorEngine::run() {
 
 	bool loop = true;
 
-	while (loop) {
+	// Muse ember's pre-loop clicking changes begin
+	// browseIndex was already set above, next to the IN/OUT listing, by
+	// matching the actually-loaded start movie against browseMovies.
+	bool browseMouseDown = false;
+	// Muse ember's pre-loop clicking changes end
+
+	//
+	// the loop we want to advance in the case of an action - we want to go through each of the files excluding "CO" and anything with a "." you listed above
+	while (!shouldQuit()) {
 		if (_stage->getCurrentMovie())
 			processSysEvents();
 
 		setCurrentWindow(_stage);
 		g_lingo->switchStateFromWindow();
 		loop = _currentWindow->step();
+
+		// Muse ember's in-loop clicking changes begin
+		// osmo browsing: a fresh click, or a movie ending, loads the next candidate
+		bool mouseDown = (g_system->getEventManager()->getButtonState() & Common::EventManager::LBUTTON) != 0;
+		bool clicked = mouseDown && !browseMouseDown;
+		browseMouseDown = mouseDown;
+
+		if (!browseMovies.empty() && (clicked || !loop)) {
+			bool advanced = false;
+
+			for (uint tries = 0; tries < browseMovies.size() && !advanced; ++tries) {
+				browseIndex = (browseIndex + 1) % (int)browseMovies.size();
+				setCurrentWindow(_stage);
+				g_lingo->switchStateFromWindow();
+				if (!_currentWindow->setNextMovie(browseMovies[browseIndex])) {
+					debug("osmo browse: #%d '%s' OUT at load (setNextMovie failed), skipping", browseIndex + 1, browseMovies[browseIndex].c_str());
+					continue;
+				}
+				_currentWindow->ensureMovieIsLoaded();
+				Movie *loadedMovie = _stage->getCurrentMovie();
+				if (!loadedMovie || loadedMovie->getScore()->_playState == kPlayNotStarted) {
+					debug("osmo browse: #%d '%s' OUT at load (did not load as a movie), skipping", browseIndex + 1, browseMovies[browseIndex].c_str());
+					continue;
+				}
+				advanced = true;
+			}
+
+			if (advanced)
+				loop = true;
+			else
+				debug("osmo browse: no playable movie found in a full wrap (%d tried)", browseMovies.size());
+		}
+		// Muse ember's in-loop clicking changes end
 
 		if (loop) {
 			for (auto &it : _windowList) {
