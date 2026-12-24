@@ -3129,6 +3129,10 @@ case $_host_os in
 		append_var LIBS "-framework AudioUnit -framework AudioToolbox -framework Carbon -framework CoreMIDI"
 		# SDL2 doesn't seem to add Cocoa for us.
 		append_var LIBS "-framework Cocoa"
+		# Bundled prebuilt ICU/FFI archives in lib/ and the macOS frameworks
+		# required by the HyperCard (OXT) integration in the director engine.
+		append_var LDFLAGS "-Wl,-framework,Security -Wl,-framework,IOKit -Llib"
+		append_var LIBS "-licuuc -licudata -licui18n -lffi"
 		add_line_to_config_mk 'MACOSX = 1'
 		_seq_midi=no
 		# Custom openUrl() doesn't require it, and it's unavailable on 10.4 anyway
