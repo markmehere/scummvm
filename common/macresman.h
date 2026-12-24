@@ -282,6 +282,12 @@ public:
 	 */
 	uint32 getResForkDataSize() const;
 
+	/**
+	 * Get a stream over the whole raw resource fork. The caller owns
+	 * the stream and must delete it before this manager is closed.
+	 */
+	SeekableReadStream *getResForkStream();
+
 	uint32 getResForkSize() const {
 		if (!hasResFork())
 			return 0;

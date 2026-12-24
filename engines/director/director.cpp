@@ -19,6 +19,8 @@
  *
  */
 
+#include <csignal>
+
 #include "backends/modular-backend.h"
 #include "backends/graphics/graphics.h"
 
@@ -42,7 +44,12 @@
 #include "director/lingo/lingo-profiler.h"
 #include "director/debugger/debugtools.h"
 
-// #include "hc/hc.h"
+#include "hc/hc.h"
+#include "hc/osspec.h"
+#include "hc_bmap_dump.h"
+#include "hc_import_bridge.h"
+#include "hc_stack_dump.h"
+#include "util.h"
 
 /**
  * When detection is compiled dynamically, directory globs end up in detection plugin and
@@ -98,8 +105,8 @@ DirectorEngine::DirectorEngine(OSystem *syst, const DirectorGameDescription *gam
 	_wmMode = 0;
 	_primitives = nullptr;
 
-	_wmWidth = 1024;
-	_wmHeight = 768;
+	_wmWidth = 512;
+	_wmHeight = 342;
 
 	_fpsLimit = 0;
 	_forceDate.tm_sec = -1;
@@ -266,6 +273,20 @@ void renderPendingWindow() { }
 }
 #endif
 
+// MCInitialize() installs LiveCode signal handlers (hc/dskmac.cpp,
+// hc/dsklnx.cpp) that swallow the quit signals: SIGINT only sets
+// MCabortscript, and SIGTERM is handed to a GCD source whose notification
+// queue nothing here pumps. MCS_shutdown() does not undo them, so without
+// this Ctrl-C / kill do nothing once a stack has been imported. Restore
+// the OS defaults (abrupt termination, as before the engine was entered);
+// call after every MCS_shutdown().
+static void hc_reset_quit_signals() {
+	std::signal(SIGINT, SIG_DFL);
+	std::signal(SIGTERM, SIG_DFL);
+	std::signal(SIGQUIT, SIG_DFL);
+	std::signal(SIGHUP, SIG_DFL);
+}
+
 Common::Error DirectorEngine::run() {
 	debug("Starting v%d Director game", getVersion());
 
@@ -277,7 +298,11 @@ Common::Error DirectorEngine::run() {
 	Common::Array<Common::String> browseExcluded;
 	int browseIndex = -1;
 	Common::Array<Common::Path> hcStackPaths;
-	// Common::Array<MCStack *> hcStacks;
+	Common::Array<MCHcstak *> hcStacks;
+	Common::Array<Common::Path> hcStackOkPaths; // parallel to hcStacks (imports that succeeded)
+	// Deduplicated background bitmaps collected while dumping the stacks
+	// (see hc_dump_stack_json); pointers into hcStacks, not owned here.
+	Common::Array<MCHcbmap *> hcBackgroundBitmaps;
 
 	if (_gameDescription->desc.gameId == Common::String("osmo")) {
 		Common::Path rawPath(_gameDescription->desc.filesDescriptions[0].fileName);
@@ -321,6 +346,16 @@ Common::Error DirectorEngine::run() {
 				}
 				Common::sort(browseMovies.begin(), browseMovies.end());
 				Common::sort(browseExcluded.begin(), browseExcluded.end());
+
+				// Debug cycle only: keep every tenth movie, so the stacks at
+				// the end of the browse loop are reached quickly.
+				{
+					Common::Array<Common::String> thinnedMovies;
+					for (uint i = 0; i < browseMovies.size(); i++)
+						thinnedMovies.push_back(browseMovies[i]);
+					debug("osmo browse: thinning %d movies to %d (every tenth)", browseMovies.size(), thinnedMovies.size());
+					browseMovies = thinnedMovies;
+				}
 
 				// Where does browsing start? Match the file that will actually
 				// be loaded (the archive member found above, or the description
@@ -451,36 +486,29 @@ Common::Error DirectorEngine::run() {
 
 	// Import the CO HyperCard stacks found while browsing, now that the
 	// initial movie (and the machinery it needs) is loaded.
-	/*
+	MCInitialize();
+	MCS_init();
 	for (uint i = 0; i < hcStackPaths.size(); ++i) {
-		Common::ArchiveMemberPtr member = SearchMan.getMember(hcStackPaths[i]);
-		Common::SeekableReadStream *stream = member ? member->createReadStream() : nullptr;
-		if (!stream) {
-			debug("osmo hc_import: cannot open '%s'", hcStackPaths[i].toString('/').c_str());
-			continue;
+		MCHcstak *stack = nullptr; // owned by hcStacks from here on
+		IO_stat stat = hc_import_buffer(hcStackPaths[i], stack);
+		debug("osmo hc_import: '%s' stat=%d stack=%p", hcStackPaths[i].toString('/').c_str(), (int)stat, (const void *)stack);
+		if (stack) {
+			hcStacks.push_back(stack);
+			hcStackOkPaths.push_back(hcStackPaths[i]);
+			hc_dump_stack_bmaps(stack, hcStackPaths[i], i);
+			hc_dump_stack_json(stack, hcStackPaths[i], i, hcBackgroundBitmaps);
 		}
-		uint32 size = stream->size();
-		byte *data = (byte *)malloc(size);
-		if (!data || stream->read(data, size) != size) {
-			free(data);
-			delete stream;
-			debug("osmo hc_import: cannot read '%s' (%d bytes)", hcStackPaths[i].toString('/').c_str(), size);
-			continue;
-		}
-		delete stream;
-		MCStack *stack = nullptr;
-		IO_stat stat = hc_import_buffer(hcStackPaths[i].toString('/').c_str(), data, size, stack);
-		debug("osmo hc_import: '%s' (%d bytes) stat=%d stack=%p", hcStackPaths[i].toString('/').c_str(), size, (int)stat, (void *)stack);
-		free(data);
-		if (stack)
-			hcStacks.push_back(stack); // kept for the session; stack cleanup is not wired up yet
 	}
-	*/
+
+	debug("osmo hc backgrounds: %u background bitmap(s) collected for browsing", hcBackgroundBitmaps.size());
 
 	if (debugChannelSet(-1, kDebugConsole)) {
 		g_debugger->attach();
 		g_system->updateScreen();
 	}
+	MCS_shutdown();
+	MCFinalize();
+	hc_reset_quit_signals();
 
 #ifdef USE_IMGUI
 	ImGuiCallbacks callbacks;
@@ -515,13 +543,28 @@ Common::Error DirectorEngine::run() {
 		bool clicked = mouseDown && !browseMouseDown;
 		browseMouseDown = mouseDown;
 
-		if (!browseMovies.empty() && (clicked || !loop)) {
+		// One sequence to step through: the movies, then the collected HC
+		// background bitmaps (shown by the window while one is current).
+		uint browseTotal = browseMovies.size() + hcBackgroundBitmaps.size();
+		if (browseTotal && (clicked || !loop)) {
 			bool advanced = false;
 
-			for (uint tries = 0; tries < browseMovies.size() && !advanced; ++tries) {
-				browseIndex = (browseIndex + 1) % (int)browseMovies.size();
+			for (uint tries = 0; tries < browseTotal && !advanced; ++tries) {
+				browseIndex = (browseIndex + 1) % (int)browseTotal;
 				setCurrentWindow(_stage);
 				g_lingo->switchStateFromWindow();
+				if (browseIndex >= (int)browseMovies.size()) {
+					uint bkgdIdx = browseIndex - browseMovies.size();
+					MCHcbmap *bmap = hcBackgroundBitmaps[bkgdIdx];
+					_currentWindow->setHCBackgroundBitmap(bmap);
+					debug("osmo browse: background #%d bitmap %u shown", bkgdIdx + 1, bmap ? bmap->id : 0);
+					advanced = true;
+					continue;
+				}
+				// Browsing does not carry sound across movies like a scripted
+				// "go to movie" (changingMovie() would keep a looping sound
+				// playing until the new movie replaces it, which may be never).
+				_currentWindow->getSoundManager()->stopSound();
 				if (!_currentWindow->setNextMovie(browseMovies[browseIndex])) {
 					debug("osmo browse: #%d '%s' OUT at load (setNextMovie failed), skipping", browseIndex + 1, browseMovies[browseIndex].c_str());
 					continue;
@@ -538,7 +581,7 @@ Common::Error DirectorEngine::run() {
 			if (advanced)
 				loop = true;
 			else
-				debug("osmo browse: no playable movie found in a full wrap (%d tried)", browseMovies.size());
+				debug("osmo browse: nothing playable found in a full wrap (%d tried)", browseTotal);
 		}
 		// Muse ember's in-loop clicking changes end
 
@@ -582,6 +625,24 @@ Common::Error DirectorEngine::run() {
 #ifdef USE_IMGUI
 	_system->setImGuiCallbacks(ImGuiCallbacks());
 #endif
+
+	// The stacks lived in hcStacks for the whole run; the stage window only
+	// borrows its current one, so detach it before deleting them. Deliberately
+	// no second MCInitialize() here: that reinstalls LiveCode's signal
+	// handlers and appeared to hang exit (only SIGKILL got out). And a plain
+	// delete crashes after MCFinalize() (MCValueRelease needs the value
+	// type registry), so hc_delete_stack() detaches the values first.
+	debug("osmo exit: main loop ended, deleting %d HC stack(s)", hcStacks.size());
+	if (_stage)
+		_stage->setHCBackgroundBitmap(nullptr); // clears any borrowed stack too
+	for (uint i = 0; i < hcStacks.size(); ++i) {
+		debug("osmo exit: deleting HC stack %d/%d", i + 1, hcStacks.size());
+		hc_delete_stack(hcStacks[i]);
+	}
+	hcStacks.clear();
+	hcBackgroundBitmaps.clear(); // pointers into the stacks just deleted
+	hc_reset_quit_signals();
+	debug("osmo exit: HC stacks deleted, returning");
 
 	if (debugChannelSet(10, kDebugSaving)) {
 		//_mainArchive->writeToFile(Common::String(""), getCurrentMovie());

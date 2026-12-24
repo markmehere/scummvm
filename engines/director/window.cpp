@@ -40,6 +40,7 @@
 #include "director/sprite.h"
 #include "director/castmember/castmember.h"
 #include "director/debugger/debugtools.h"
+#include "director/hc_bmap_dump.h"
 #include "graphics/managed_surface.h"
 
 namespace Director {
@@ -61,6 +62,9 @@ Window::Window(int id, bool scrollable, bool resizable, bool editable, Graphics:
 	_lingoPlayState = nullptr;
 
 	_currentMovie = nullptr;
+	_hcStack = nullptr;
+	_hcBmap = nullptr;
+	_hcStackDirty = false;
 	_nextMovie.frameI = -1;
 	_newMovieStarted = true;
 	_newMovieFirstDraw = true;
@@ -231,6 +235,21 @@ void Window::renderChannel(Channel *channel, const Common::Rect &rect, Graphics:
 }
 
 bool Window::render(bool forceRedraw, Graphics::ManagedSurface *blitTo) {
+	if (_hcStack || _hcBmap) {
+		if (!blitTo)
+			blitTo = _window->getSurface();
+		if (_hcStackDirty) {
+			if (_hcBmap)
+				hc_render_bmap(_hcBmap, blitTo, _wm->getPalette(), _wm->getPaletteSize());
+			else
+				hc_render_first_bmap(_hcStack, blitTo, _wm->getPalette(), _wm->getPaletteSize());
+			_hcStackDirty = false;
+			_window->markAllDirty();
+			_window->setContentDirty(true);
+		}
+		return true;
+	}
+
 	if (!_currentMovie)
 		return false;
 
@@ -528,7 +547,30 @@ void Window::ensureMovieIsLoaded() {
 		step(); // we will load it here and move to kPlayLoaded state
 }
 
+void Window::setHCStack(MCHcstak *stack) {
+	_hcStack = stack;
+	_hcBmap = nullptr;
+	_hcStackDirty = stack != nullptr;
+	if (stack) {
+		_nextMovie.movie.clear(); // showing a stack supersedes a queued movie
+		_soundManager->stopSound(); // ...and silences the movie it replaces
+	}
+}
+
+void Window::setHCBackgroundBitmap(MCHcbmap *bmap) {
+	_hcBmap = bmap;
+	_hcStack = nullptr;
+	_hcStackDirty = bmap != nullptr;
+	if (bmap) {
+		_nextMovie.movie.clear(); // showing a background supersedes a queued movie
+		_soundManager->stopSound(); // ...and silences the movie it replaces
+	}
+}
+
 bool Window::setNextMovie(Common::String &movieFilenameRaw) {
+	_hcStack = nullptr;
+	_hcBmap = nullptr;
+	_hcStackDirty = false;
 	_fileName = findMoviePath(movieFilenameRaw);
 
 	bool fileExists = false;
@@ -690,6 +732,9 @@ bool Window::loadNextMovie() {
 }
 
 bool Window::step() {
+	if (_hcStack || _hcBmap)
+		return render(true); // held until the browse loop advances past it
+
 	// finish last movie
 	if (_currentMovie && _currentMovie->getScore()->_playState == kPlayStopped) {
 		// attempt to thaw the lingo play state, if required

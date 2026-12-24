@@ -227,8 +227,55 @@ MODULE_OBJS = \
 	lingo/xtras/s/staytoonedober.o \
 	lingo/xtras/s/staytoonedtoon.o \
 	lingo/xtras/t/timextra.o \
-	lingo/xtras/x/xsound.o
-
+	lingo/xtras/x/xsound.o \
+	hc_import_bridge.o \
+	hc_bmap_dump.o \
+	hc_stack_dump.o \
+	hc/hcnb.o \
+	hc/hcpict.o \
+	hc/hcnotes.o \
+	hc/mcio.o \
+	hc/mcerror.o \
+	hc/dllst.o \
+	hc/util-core.o \
+	hc/globals-core.o \
+	hc/sysspec.o \
+	hc/mcstring.o \
+	hc/mcutility.o \
+	hc/stacksecurity.o \
+	hc/securemode.o \
+	hc/objectproxy-core.o \
+	hc/dskmac.o \
+	hc/libfoundation/foundation-array.o \
+	hc/libfoundation/foundation-bidi.o \
+	hc/libfoundation/foundation-cf.o \
+	hc/libfoundation/foundation-chunk.o \
+	hc/libfoundation/foundation-core.o \
+	hc/libfoundation/foundation-custom.o \
+	hc/libfoundation/foundation-data.o \
+	hc/libfoundation/foundation-error.o \
+	hc/libfoundation/foundation-filters.o \
+	hc/libfoundation/foundation-foreign.o \
+	hc/libfoundation/foundation-locale.o \
+	hc/libfoundation/foundation-handler.o \
+	hc/libfoundation/foundation-java-private.o \
+	hc/libfoundation/foundation-java.o \
+	hc/libfoundation/foundation-list.o \
+	hc/libfoundation/foundation-name.o \
+	hc/libfoundation/foundation-number.o \
+	hc/libfoundation/foundation-proper-list.o \
+	hc/libfoundation/foundation-record.o \
+	hc/libfoundation/foundation-set.o \
+	hc/libfoundation/foundation-stream.o \
+	hc/libfoundation/foundation-string.o \
+	hc/libfoundation/foundation-text.o \
+	hc/libfoundation/foundation-typeinfo.o \
+	hc/libfoundation/foundation-unicode.o \
+	hc/libfoundation/foundation-unicodechars.o \
+	hc/libfoundation/foundation-value.o \
+	hc/libfoundation/foundation-objc-dummy.o \
+	hc/libfoundation/foundation-objc.o \
+	hc/libfoundation/system-info.o
 
 ifdef USE_IMGUI
 MODULE_OBJS += \

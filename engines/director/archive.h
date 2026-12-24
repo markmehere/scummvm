@@ -35,6 +35,7 @@ class Path;
 
 namespace Director {
 
+class Cast;
 class CastMember;
 class Movie;
 
@@ -144,6 +145,10 @@ public:
 	bool openStream(Common::SeekableReadStream *stream, uint32 startOffset = 0) override;
 	Common::SeekableReadStreamEndian *getResource(uint32 tag, uint16 id) override;
 	Common::String formatArchiveInfo() override;
+
+	// The whole raw resource fork, or nullptr if there is none. The
+	// caller owns the stream and must delete it before close().
+	Common::SeekableReadStream *getResForkStream();
 
 private:
 	Common::MacResManager *_resFork;

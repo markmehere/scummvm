@@ -1,0 +1,130 @@
+/* Copyright (C) 2003-2015 LiveCode Ltd.
+
+This file is part of LiveCode.
+
+LiveCode is free software; you can redistribute it and/or modify it under
+the terms of the GNU General Public License v3 as published by the Free
+Software Foundation.
+
+LiveCode is distributed in the hope that it will be useful, but WITHOUT ANY
+WARRANTY; without even the implied warranty of MERCHANTABILITY or
+FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
+for more details.
+
+You should have received a copy of the GNU General Public License
+along with LiveCode.  If not see <http://www.gnu.org/licenses/>.  */
+
+/* Modified from LiveCode Community. This copy, OpenXTalk-Beyond's
+   (https://github.com/SethMorrowSoftware/OpenXTalk-Beyond), has changes by
+   Seth Morrow (2026), Mark Wieder (2026) and Emily-Elizabeth Howard (2026);
+   its Git history and CHANGELOG.md say what changed. */
+
+//
+// MCError class declarations
+//
+#ifndef	ERROR_H
+#define	ERROR_H
+
+class MCScriptPoint;
+
+class MCErrorKeyCapture;
+class MCError
+{
+	friend class MCErrorKeyCapture;
+	MCAutoStringRef buffer;
+	uint16 errorline;
+	uint16 errorpos;
+	uint16 depth;
+	bool thrown;
+public:
+	MCError()
+	{
+		/* UNCHECKED */ MCStringCreateMutable(0, &buffer);
+		errorline = errorpos = 0;
+		depth = 0;
+		thrown = False;
+	}
+	void add(uint16 id, MCScriptPoint &);
+	void add(uint16 id, uint16 line, uint16 pos);
+	void add(uint16 id, uint16 line, uint16 pos, uint32_t);
+	// void add(uint16 id, uint16 line, uint16 pos, const MCString &);
+	void add(uint16 id, uint16 line, uint16 pos, const char *);
+	void add(uint16 id, uint16 line, uint16 pos, MCValueRef);
+	void append(MCError& string);
+	// OXT-Beyond: makes this error the same as p_other, its location and
+	// whether it was thrown included (MCNewSyntaxRetry)
+	void copyfrom(MCError& p_other);
+	void copystringref(MCStringRef s, bool t);
+	bool copyasstringref(MCStringRef &r_string);
+	bool isthrown(void) const {return thrown;}
+	void clear();
+	bool isempty()
+	{
+		return MCStringIsEmpty(*buffer);
+	}
+	// OXT-Beyond: whether this error is as clear() leaves it, its location
+	// and whether it was thrown included (MCNewSyntaxRetry)
+	bool isclear()
+	{
+		return MCStringIsEmpty(*buffer) && errorline == 0 && errorpos == 0 &&
+			depth == 0 && !thrown;
+	}
+	void geterrorloc(uint16 &line, uint16 &pos);
+	void seterrorloc(uint16 line, uint16 pos)
+	{
+		errorline = line;
+		errorpos = pos;
+	}
+
+	// OXT-Beyond: adds p_other's lines after this one's, and takes its
+	// location when this one has none yet (MCErrorKeyCapture)
+	void appendchain(MCError& p_other);
+
+private:
+	void doadd(uint16 id, uint16 line, uint16 pos, MCStringRef token);
+};
+
+// OXT-Beyond, QC 24321 (neville, openxtalk.org p=27608): the keys of a
+// "sort ... by" are evaluated with errors locked, as they always were, so
+// a failing key never changes whether the sort ends in an error, whether a
+// dialog appears or where the debugger stops. But when the sort DID end in
+// an error, that error used to be empty. While one of these is live, the
+// lines a key's evaluation adds at the sort's own lock level are kept
+// aside instead of dropped; Finish adds the FIRST failing key's lines to
+// MCeerror, only when the sort ends in an error. Errors locked deeper
+// inside a key (a "there is a", a nested lock) are dropped as before, and
+// a sort inside a key's function has its own capture.
+class MCExecContext;
+class MCErrorKeyCapture
+{
+public:
+	MCErrorKeyCapture();
+	~MCErrorKeyCapture();
+	// Before each key, with the sort's MCerrorlock not yet taken
+	void Begin(void);
+	// After each key: whether it evaluated
+	void End(bool p_success);
+	// After the last key, before the sort's statement reports its error
+	void Finish(MCExecContext& ctxt);
+
+	// MCError::add: whether a line added under MCerrorlock is kept
+	static bool Capture(MCError *p_error, uint16 id, uint16 line, uint16 pos, MCStringRef p_token);
+	// MCKeywordsExecTry: Mark, as a try starts, copies what a capture at
+	// the current lock level holds (nil when there is none, so a try
+	// outside a sort's key allocates nothing); Caught, when
+	// that try catches, puts it back, so only what the try itself caught
+	// is dropped and a failure still pending around it is kept
+	static MCError *Mark(void);
+	static void Caught(MCError *p_mark);
+
+private:
+	MCError m_current;
+	MCError m_first;
+	bool m_have_first;
+	bool m_live;
+	int m_level;
+	MCErrorKeyCapture *m_previous;
+	static MCErrorKeyCapture *s_current;
+};
+#endif
+

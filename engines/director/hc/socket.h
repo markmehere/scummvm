@@ -1,0 +1,251 @@
+/* Copyright (C) 2003-2015 LiveCode Ltd.
+
+This file is part of LiveCode.
+
+LiveCode is free software; you can redistribute it and/or modify it under
+the terms of the GNU General Public License v3 as published by the Free
+Software Foundation.
+
+LiveCode is distributed in the hope that it will be useful, but WITHOUT ANY
+WARRANTY; without even the implied warranty of MERCHANTABILITY or
+FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
+for more details.
+
+You should have received a copy of the GNU General Public License
+along with LiveCode.  If not see <http://www.gnu.org/licenses/>.  */
+
+/* Modified from LiveCode Community. This copy, OpenXTalk-Beyond's
+   (https://github.com/SethMorrowSoftware/OpenXTalk-Beyond), has changes by
+   Seth Morrow (2026); its Git history and CHANGELOG.md say what changed. */
+
+#ifndef SOCKET_H
+#define SOCKET_H
+
+#include "dllst.h"
+#include "object.h"
+
+#if defined(_WINDOWS_DESKTOP) || defined(_WINDOWS_SERVER)
+#include <winsock2.h>
+#else
+#include <sys/select.h>
+#endif
+
+enum MCSocketType {
+    MCSOCK_TCP,
+    MCSOCK_DATAGRAM,
+    MCSOCK_SSL
+};
+
+#define SSTATE_NONE 0
+#define SSTATE_CONNECTED    (1UL << 1)
+#define SSTATE_RETRYCONNECT    (1UL << 2)
+#define SSTATE_RETRYREAD    (1UL << 3)
+#define SSTATE_RETRYWRITE    (1UL << 4)
+#define SSTATE_FATALERROR  (1UL << 5)
+#define SSTATE_RETRYACCEPT  (1UL << 6)
+
+#define SSLRETRYFLAGS (SSTATE_RETRYCONNECT | SSTATE_RETRYREAD | SSTATE_RETRYWRITE | SSTATE_RETRYACCEPT)
+
+class MCSocketread : public MCDLlist
+{
+public:
+	uint32 size;
+	char *until;
+	real8 timeout;
+	MCObjectHandle optr;
+	MCNameRef message;
+	MCSocketread(uint32 s, char *u, MCObject *o, MCNameRef m);
+	~MCSocketread();
+	MCSocketread *next()
+	{
+		return (MCSocketread *)MCDLlist::next();
+	}
+	MCSocketread *prev()
+	{
+		return (MCSocketread *)MCDLlist::prev();
+	}
+	void appendto(MCSocketread *&list)
+	{
+		MCDLlist::appendto((MCDLlist *&)list);
+	}
+	MCSocketread *remove
+	(MCSocketread *&list)
+	{
+		return (MCSocketread *)MCDLlist::remove
+			       ((MCDLlist *&)list);
+	}
+};
+
+class MCSocketwrite : public MCDLlist
+{
+public:
+	real8 timeout;
+	MCObjectHandle optr;
+	MCNameRef message;
+	char *buffer;
+	uint32 size;
+	uint32 done;
+	bool writedone;
+
+    // MM-2014-02-12: [[ SecureSocket ]] We now store against each individual write if it should be encrypted (rather than checking against socket).
+	bool secure;
+    
+	MCSocketwrite(MCStringRef d, MCObject *o, MCNameRef m, bool secure);
+	~MCSocketwrite();
+	MCSocketwrite *next()
+	{
+		return (MCSocketwrite *)MCDLlist::next();
+	}
+	MCSocketwrite *prev()
+	{
+		return (MCSocketwrite *)MCDLlist::prev();
+	}
+	void appendto(MCSocketwrite *&list)
+	{
+		MCDLlist::appendto((MCDLlist *&)list);
+	}
+	MCSocketwrite *remove
+	(MCSocketwrite *&list)
+	{
+		return (MCSocketwrite *)MCDLlist::remove
+			       ((MCDLlist *&)list);
+	}
+};
+
+typedef enum _mcsocketstate
+{
+	kMCSocketStateNew,
+	kMCSocketStateResolving,
+	kMCSocketStateConnecting,
+	kMCSocketStateClosed,
+	kMCSocketStateError,
+} MCSocketState ;
+
+class MCSocket
+{
+public:
+	MCNameRef name;
+	bool closing;
+	bool waiting;
+	bool datagram;
+	bool accepting;
+	bool doread;
+	bool added;
+	bool connected;
+	bool shared;
+	// OXT-Beyond: a shared socket (the name a datagram listener gives a
+	// sender it hears) whose listener has closed. Its fd still holds the
+	// number of the listener's closed descriptor, which the system may give
+	// to something else: an orphan is never polled and never written
+	// through. It stays listed, as it was in LiveCode, until it is closed,
+	// its object is deleted, or a listener hears its sender again and
+	// adopts it.
+	bool orphaned;
+	MCSocketState resolve_state;
+	MCObjectHandle object;
+	MCNameRef message;
+	MCSocketread *revents;
+	MCSocketwrite *wevents;
+	char *rbuffer;
+	uint32 rsize;
+	uint32 nread;
+	char *error;
+	real8 timeout;
+	MCSocketHandle fd;	
+	// MM-2014-06-13: [[ Bug 12567 ]] Added support for specifying an end host name to verify against.
+	MCNameRef endhostname;
+    MCNewAutoNameRef from;
+    
+	MCSocket(MCNameRef n, MCNameRef f, MCObject *o, MCNameRef m, bool d, MCSocketHandle sock, bool a, bool s, bool issecure);
+
+	void setselect();
+	void setselect(uint16 sflags);
+
+	void close();
+	bool init(MCSocketHandle newfd);
+
+	// MM-2014-02-12: [[ SecureSocket ]] Pass if the read/write should be encrypted rather than checking against socket.
+	int32 write(const char *buffer, uint32 towrite, bool securewrite);
+	int32 read(char *buffer, uint32 toread, bool secureread);
+	
+	uint16 sslstate;
+	bool sslverify;
+	void doclose();
+
+#if defined(_WINDOWS_DESKTOP) || defined(_WINDOWS_SERVER)
+	void acceptone();
+#endif
+
+	~MCSocket();
+	void deletereads();
+	void deletewrites();
+	void orphansharers();
+
+	bool read_done();
+	void readsome();
+	void writesome();
+	void processreadqueue();
+
+	//ssl methods
+	//ssl specific
+
+	char *sslgraberror();
+	bool secure;
+	bool initsslcontext();
+	bool sslconnect();
+	bool sslaccept();
+	void sslclose();
+protected:
+#if defined(_MACOSX)
+    CFSocketRef cfsockref;
+	CFRunLoopSourceRef rlref;
+#endif
+
+	static bool sslinited;
+	static bool sslinit();
+
+#ifdef MCSSL
+	SSL *_ssl_conn;
+	SSL_CTX *_ssl_context;
+#endif
+};
+
+typedef bool (*MCHostNameResolveCallback)(void *p_context, bool p_resolved, bool p_final, struct sockaddr *p_addr, int p_addrlen);
+typedef void (*MCSockAddrToStringCallback)(void *p_context, bool p_resolved, const char *p_hostname);
+
+bool MCSocketHostNameResolve(const char *p_name, const char *p_port, int p_socktype, bool p_blocking,
+							 MCHostNameResolveCallback p_callback, void *p_context);
+bool MCSocketAddrToString(struct sockaddr *p_sockaddr, int p_addrlen, bool p_lookup_hostname, bool p_blocking,
+						MCSockAddrToStringCallback p_callback, void *p_context);
+
+bool MCS_name_to_sockaddr(MCStringRef p_name_in, struct sockaddr_in *r_addr,
+						  MCHostNameResolveCallback p_callback, void *p_context);
+
+bool MCS_name_to_sockaddr(MCStringRef p_name, struct sockaddr_in &r_addr);
+
+bool MCS_name_to_host_and_port(MCStringRef p_name, MCStringRef &r_host, MCNumberRef &r_port);
+bool MCS_host_and_port_to_sockaddr(MCStringRef p_host, MCNumberRef p_port, struct sockaddr_in *r_addr, MCHostNameResolveCallback p_callback, void *p_context);
+bool MCS_host_and_port_to_sockaddr(MCStringRef p_host, MCNumberRef p_port, struct sockaddr_in &r_addr);
+
+
+bool addrinfo_lookup(const char *p_name, const char *p_port, int p_socktype, struct addrinfo *&r_addrinfo);
+bool sockaddr_to_string(struct sockaddr *p_addr, int p_addrlen, bool p_lookup_hostname, char *&r_string);
+
+bool MCS_sockaddr_to_string(struct sockaddr *p_addr, int p_addrlen, bool p_lookup_hostname, bool p_blocking,
+							MCSockAddrToStringCallback p_callback, void *p_context);
+bool MCS_sockaddr_to_string(struct sockaddr *p_addr, int p_addrlen, bool p_lookup_hostname, MCStringRef &r_string);
+bool MCS_sockaddr_to_string(struct sockaddr *p_addr, int p_addrlen, bool p_lookup_hostname, MCStringRef& r_string);
+
+bool MCSocketsInitialize(void);
+void MCSocketsFinalize(void);
+
+void MCSocketsAppendToSocketList(MCSocket *s);
+void MCSocketsRemoveFromSocketList(uint32_t socket_no);
+// OXT-Beyond: delete every socket, at quit, under the socket list's lock
+// (opensslsocket.cpp: the builds with MCSSL)
+void MCSocketsDeleteAll(void);
+
+bool MCSocketsAddToFileDescriptorSets(int32 &r_maxfd, fd_set &r_rmaskfd, fd_set &r_wmaskfd, fd_set &r_emaskfd);
+void MCSocketsHandleFileDescriptorSets(fd_set &p_rmaskfd, fd_set &p_wmaskfd, fd_set &p_emaskfd);
+
+#endif // SOCKET_H

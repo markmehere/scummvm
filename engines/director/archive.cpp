@@ -423,6 +423,13 @@ void MacArchive::readTags() {
 	}
 }
 
+Common::SeekableReadStream *MacArchive::getResForkStream() {
+	if (!_resFork)
+		return nullptr;
+
+	return _resFork->getResForkStream();
+}
+
 Common::SeekableReadStreamEndian *MacArchive::getResource(uint32 tag, uint16 id) {
 	assert(_resFork);
 	Common::SeekableReadStream *stream = _resFork->getResource(tag, id);

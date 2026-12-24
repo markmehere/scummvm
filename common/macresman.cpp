@@ -145,6 +145,13 @@ bool MacResManager::hasDataFork() const {
 	return !_baseFileName.empty() && _mode != kResForkNone && _dataLength != 0;
 }
 
+SeekableReadStream *MacResManager::getResForkStream() {
+	if (!hasResFork())
+		return nullptr;
+
+	return new SeekableSubReadStream(_stream, _resForkOffset, _resForkOffset + _resForkSize, DisposeAfterUse::NO);
+}
+
 uint32 MacResManager::getResForkDataSize() const {
 	if (!hasResFork())
 		return 0;

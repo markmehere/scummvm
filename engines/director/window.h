@@ -36,6 +36,11 @@ class MacWindow;
 class MacWindowManager;
 }
 
+// LiveCode-side type, global like its definition in hc/hcnb.h. Declaring it
+// inside namespace Director below would create a distinct Director::MCHcstak.
+class MCHcbmap;
+class MCHcstak;
+
 namespace Director {
 
 class Channel;
@@ -150,6 +155,18 @@ public:
 	void setVisible(bool visible, bool silent = false);
 	bool setNextMovie(Common::String &movieFilenameRaw);
 
+	// HyperCard browsing: while a stack is set (non-owning; Director::run()
+	// owns and deletes the stacks), step()/render() draw its first bitmap
+	// instead of playing the current movie. setNextMovie() clears it.
+	void setHCStack(MCHcstak *stack);
+	MCHcstak *getHCStack() const { return _hcStack; }
+
+	// Same, but showing one collected background bitmap directly (the
+	// browse sequence in Director::run() steps through those now).
+	// Setting either supersedes the other and any queued movie.
+	void setHCBackgroundBitmap(MCHcbmap *bmap);
+	MCHcbmap *getHCBackgroundBitmap() const { return _hcBmap; }
+
 	void ensureMovieIsLoaded();
 
 	void setWindowType(int type) { _windowType = type; updateBorderType(); }
@@ -259,6 +276,9 @@ private:
 	LingoState *_lingoPlayState;
 	bool _isStage;
 	Movie *_currentMovie;
+	MCHcstak *_hcStack;
+	MCHcbmap *_hcBmap;
+	bool _hcStackDirty;
 	Common::String _currentPath;
 	Common::StringArray _movieQueue;
 	int16 _startFrame;
