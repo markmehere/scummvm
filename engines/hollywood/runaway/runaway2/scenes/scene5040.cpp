@@ -38,7 +38,8 @@ const Hotspot kHotspots[] = {
 	{"SIGN", {}, {484, 366}, 311, 312, 0, 0, 1, 2, "TAKE #"},
 	{"CABINET", {172, 345}, {103, 330}, 313, 314, 0, 0, 1, 2, "RUMMAGE THROUGH THE CABINET"},
 	{"SIGN", {200, 358}, {55, 330}, 315, 316, 0, 0, 1, 2, "USE #"},
-	{"HUSKY HOUND", {540, 393}, {484, 366}, 317, 318, 0, 1, 1, 3, nullptr}
+	{"HUSKY HOUND", {540, 393}, {484, 366}, 317, 318, 0, 1, 1, 3, nullptr},
+	{"BARREL", {}, {344, 160}, 319, 320, 0, 0, 1, 2, "USE #"}
 };
 
 const ItemAction kItems[] = {
@@ -203,7 +204,7 @@ void signCertificate(RunawayEngine &vm) {
 
 bool performAction(RunawayEngine &vm, uint action) {
 	switch (action) {
-	case 301: case 307: case 309: case 326:
+	case 301: case 307: case 309: case 319: case 320: case 326:
 		vm.say(action - 300, vm.randomVariant(2));
 		break;
 	case 302: vm.say(2, vm.randomVariant(4)); break;
@@ -216,7 +217,7 @@ bool performAction(RunawayEngine &vm, uint action) {
 	case 306: vm.say(6, vm.randomVariant(4)); break;
 	case 308: case 310: vm.say(action - 300, vm.randomVariant(3)); break;
 	case 311:
-		if (vm.flag(kAskedGrog) < 2) {
+		if (!vm.flag(kAskedGrogRules) && vm.flag(kAskedGrog) < 2) {
 			vm.say(11);
 			if (vm.randomVariant(2)) {
 				vm.delay(500);
@@ -231,7 +232,15 @@ bool performAction(RunawayEngine &vm, uint action) {
 		}
 		vm.setFlag(kReadNotice);
 		break;
-	case 312: vm.say(12, vm.randomVariant(2)); break;
+	case 312: {
+		const uint pick = vm.flag(kTriedSign) ? vm.randomVariant(4) : 1;
+		if (pick < 2)
+			vm.say(12, pick);
+		else
+			vm.sayGlobal(20, pick);
+		vm.setFlag(kTriedSign);
+		break;
+	}
 	case 313:
 		vm.say(13, vm.flag(kSawCabinet) ? 1 + vm.randomVariant(2) : 0);
 		if (!vm.flag(kSawCabinet)) {
@@ -256,13 +265,19 @@ bool performAction(RunawayEngine &vm, uint action) {
 			vm.delay(500);
 			vm.setFlag(kSawCabinet);
 		}
-		vm.say(16);
+		if (vm.flag(kTriedCabinetSign) && vm.randomVariant(2))
+			vm.say(12);
+		else
+			vm.say(16);
+		vm.setFlag(kTriedCabinetSign);
 		break;
 	case 317:
 		if (!vm.flag(kSawNotice)) {
 			vm.say(17, 1);
 			vm.say(17, 2);
 			vm.setFlag(kSawNotice);
+		} else if (vm.restoredContentEnabled() && vm.isHoundHumming() && vm.randomVariant(2)) {
+			vm.say(35, vm.randomVariant(3));
 		} else {
 			vm.say(17, vm.randomVariant(4));
 		}
@@ -336,6 +351,11 @@ void RunawayEngine::enterOffice() {
 		setFlag(kMetHound);
 		converse();
 	} else {
+		// On entry the original estimates the line every 38 ticks, but
+		// spreads the reading pose across the whole tune.
+		const uint frame = _audio.hummingPosition() / 80;
+		_npcHold = MIN(3U, frame / 38);
+		_npcFrame = _npcHold == 3 ? 0 : frame / 3;
 		_position = Common::Point(741, 418);
 		approach(575, 415, 7);
 	}
@@ -452,8 +472,16 @@ void RunawayEngine::pirateCrossing(const Topic &topic) {
 void RunawayEngine::talkToHound(const Topic &topic) {
 	const uint q = topic.question;
 	say(80, q);
-	if (q == 37)
+	if (q == 37) {
 		reply(90, 37 + flag(kHoundGreeting));
+		if (_askAboutSong) {
+			reply(90, 41);
+			say(80, 41);
+			reply(90, 42);
+			say(80, 42);
+		}
+	} else if (_page == 70 && _crossedPirates)
+		reply(91, 43);
 	else if (topic.answer != 255)
 		reply(90, topic.answer);
 	if (_page == 70 || _page == 80) {
@@ -496,10 +524,14 @@ void RunawayEngine::talkToHound(const Topic &topic) {
 			reply(90, 27);
 			break;
 		case 28: case 76:
+			setFlag(kStartedPirateQuiz);
 			_page = flag(kPassedThirdQuestion) ? 70 : flag(kPassedSecondQuestion) ? 60 : flag(kPassedFirstQuestion) ? 50 : 40;
 			reply(90, _page == 70 ? 34 : _page / 10 + 26);
 			break;
-		case 46: reply(90, 48); break;
+		case 46:
+			setFlag(kAskedGrogRules);
+			reply(90, 48);
+			break;
 		case 65: reply(90, 66); break;
 		case 67: case 68: case 69: case 70: say(80, 72); break;
 		case 105: reply(90, 31); setFlag(kPassedFirstQuestion); break;
@@ -520,19 +552,37 @@ void RunawayEngine::talkToHound(const Topic &topic) {
 		converse(255);
 }
 
-void RunawayEngine::advanceHound() {
+void RunawayEngine::playHoundTune() {
+	// The first seven parts can also be heard from the passage. The eighth
+	// waits for Brian to enter the office. Later refrains never repeat in a row.
+	const uint part = flag(kHoundTune);
+	if (part < 7 || (part == 7 && _room->id == kOffice)) {
+		_audio.playHumming(20 + part);
+		setFlag(kHoundTune, part + 1);
+		setFlag(kHoundRefrain, 0);
+	} else {
+		const bool refrain = !flag(kHoundRefrain) && randomVariant(2);
+		_audio.playHumming(refrain ? 26 + randomVariant(3) : 20 + randomVariant(6));
+		setFlag(kHoundRefrain, refrain);
+	}
+}
+
+void RunawayEngine::advanceOfficeCabinet() {
 	// Keep rummaging between the opening and closing animations, for as long as Brian talks.
 	if (_animation == 8) {
 		_overlayFrame = 26;
 	} else if (_heldAnimation == 8 && _heldFrame == 25) {
 		_overlayFrame = _overlayFrame < 26 || _overlayFrame == 47 ? 27 : _overlayFrame + 1;
 		if (!randomVariant(20))
-			_audio.playAmbientEffect(163 + randomVariant(3));
+			_audio.playEffect(163 + randomVariant(3));
 	}
+}
 
+void RunawayEngine::advanceHound() {
 	if (_animation == 11 && _animationFrame >= 53 && _animationFrame < 143)
 		_npcTalking = true;
 	if (_npcTalking) {
+		_audio.fadeHumming(100);
 		if (_npcFrame < 41)
 			_npcFrame = 41;
 		else if (_npcFrame < 66)
@@ -543,8 +593,8 @@ void RunawayEngine::advanceHound() {
 		_npcFrame = _npcFrame == 41 ? 0 : _npcFrame - 1;
 	} else {
 		// He reads three lines before turning the page.
-		if (!_npcFrame && !_npcHold)
-			_audio.playAmbientEffect(20 + randomVariant(9));
+		if (!_npcHold && !_audio.humming())
+			playHoundTune();
 		if (_npcHold == 3) {
 			if (_npcFrame == 7)
 				_npcDirection = -1;

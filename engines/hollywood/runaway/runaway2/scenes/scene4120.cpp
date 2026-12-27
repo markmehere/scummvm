@@ -51,7 +51,7 @@ const ItemAction kItems[] = {
 };
 
 const Response kResponses[] = {
-	{314, 14}, {321, 21}, {325, 25}, {327, 27}
+	{321, 21}, {322, 22}, {325, 25}, {327, 27}
 };
 
 void listenAtDoor(RunawayEngine &vm) {
@@ -71,7 +71,10 @@ bool performAction(RunawayEngine &vm, uint action) {
 			vm.setFlag(kUsedLift);
 		} else if (action == 301) {
 			vm.say(1, 1);
+			vm.say(1, 2 + vm.randomVariant(2));
 			break;
+		} else {
+			vm.say(2, vm.randomVariant(2));
 		}
 		vm.animate(13, 0, 18);
 		vm.moveDoor(11, true);
@@ -98,13 +101,17 @@ bool performAction(RunawayEngine &vm, uint action) {
 				vm.say(8, 2);
 			vm.animate(22, 0, 33);
 			vm.moveDoor(18, true);
-			vm.animate(22, 34, 39);
+			vm.animate(22, 34, 37);
+			if (!vm.flag(kOpenedHallDoor))
+				vm.say(8, 3);
+			vm.animate(22, 38, 39, !vm.flag(kOpenedHallDoor));
 			vm.waitForDoor();
 			vm.animate(22, 40, 65);
 			vm.setFlag(kOpenedHallDoor);
 			vm.goTo(4130);
 		} else if (action == 306) {
 			vm.say(6);
+			listenAtDoor(vm);
 		} else {
 			vm.say(8, vm.flag(kTriedPassword));
 			listenAtDoor(vm);
@@ -116,18 +123,30 @@ bool performAction(RunawayEngine &vm, uint action) {
 	case 310: vm.say(10, vm.randomVariant(3)); break;
 	case 311:
 		if (!vm.flag(kSawSuit)) {
-			vm.approach(360, 485, 0);
+			vm.approach(360, 485, 7);
+			vm.moveHead(RunawayHeadMovement::kDown, 1);
 			vm.say(11);
 			vm.setFlag(kSawSuit);
+			if (!vm.flag(kJugContents))
+				break;
 		}
-		vm.say(11, vm.flag(kDivePlan) ? 2 : 1);
+		if (vm.flag(kJugContents)) {
+			vm.say(11, vm.flag(kSawSuit) == 2 ? 1 + vm.randomVariant(2) : 2);
+			vm.setFlag(kSawSuit, 2);
+		} else {
+			vm.say(11, 1);
+		}
 		break;
 	case 312:
-		if (vm.flag(kTriedSuit))
-			vm.say(12);
-		else
+		if (!vm.flag(kSuitVerb)) {
 			vm.sayGlobal(7);
-		vm.setFlag(kTriedSuit);
+		} else if (vm.flag(kSuitVerb) == 1) {
+			vm.say(12);
+			if (vm.randomVariant(2))
+				vm.say(12, 1);
+		} else {
+			vm.sayGlobal(6, vm.randomVariant(2));
+		}
 		break;
 	case 313:
 		if (!vm.flag(kSawPainting)) {
@@ -135,12 +154,24 @@ bool performAction(RunawayEngine &vm, uint action) {
 			vm.say(13);
 			vm.approach(1075, 445, 0);
 			vm.say(13, 1);
+			vm.approach(1075, 445, 4);
 			vm.setFlag(kSawPainting);
+			vm.say(13, 2);
+		} else if (vm.restoredContentEnabled() && !vm.randomVariant(3)) {
+			vm.say(13, 3);
+		} else {
+			vm.say(13, vm.randomVariant(2));
 		}
-		vm.say(13, 2);
+		break;
+	case 314:
+		switch (vm.flag(kTriedPainting) ? vm.randomVariant(3) : 0) {
+		case 0: vm.say(14); break;
+		case 1: vm.sayGlobal(3); break;
+		case 2: vm.sayGlobal(32, vm.randomVariant(2)); break;
+		}
+		vm.setFlag(kTriedPainting);
 		break;
 	case 319: vm.say(19, vm.flag(kPassword)); break;
-	case 322: vm.sayGlobal(22); break;
 	case 328:
 		if (vm.flag(kJugContents)) {
 			vm.sayGlobal(26);
@@ -254,8 +285,8 @@ void RunawayEngine::returnToHallway(bool wine) {
 	say(0, wine ? 17 : 8);
 	if (wine) {
 		delay(1000);
+		moveHead(RunawayHeadMovement::kLeft, 4, true);
 		reply(60, 2, 29);
-		approach(1210, 420, 1);
 		reach(2, 0);
 	}
 }
@@ -286,18 +317,20 @@ void RunawayEngine::advanceHallway() {
 void RunawayEngine::drawHallway() {
 	const uint anim = _animation ? _animation : _heldAnimation;
 	const uint frame = _animation ? _animationFrame : _heldFrame;
+	const byte zone = walkZone(_position);
 	if (!flag(kTookTrident))
 		drawGraphic(27);
 	if (flag(kJugContents))
 		drawGraphic(26);
-	drawGraphic(7, _npcFrame);
+	if (zone != 6)
+		drawGraphic(7, _npcFrame);
 	uint panel = 0;
 	if (anim == 22 && frame < 34)
 		panel = (frame >= 8) + (frame >= 14) + (frame >= 20) + (frame >= 26);
 	drawGraphic(9, panel);
 	drawGraphic(18, anim == 20 || (anim == 30 && _overlay != 18) ? 129 : doorFrame(18));
 	const uint lift = anim == 15 || (anim == 28 && frame <= 65) ? 20 : doorFrame(11);
-	const bool behindDoor = anim == 28 && frame >= 80;
+	const bool behindDoor = (anim == 13 && frame < 26) || (anim == 28 && frame >= 80);
 	if (!behindDoor)
 		drawGraphic(11, lift);
 	if (!_animation && _speechIndex >= 0 && ((anim == 24 && frame == 272) || (anim == 28 && frame == 65))) {
@@ -311,8 +344,12 @@ void RunawayEngine::drawHallway() {
 	}
 	if (behindDoor)
 		drawGraphic(11, lift);
-	if (_position.x < 370 || anim == 28)
+	if (zone == 6)
+		drawGraphic(7, _npcFrame);
+	if (zone == 5)
 		drawGraphic(6);
+	if (anim == 13 && frame >= 26)
+		drawGraphic(17);
 	drawGraphic(4, 0, 67 - _camera.x / 8);
 	drawGraphic(5, 0, -_camera.x / 2);
 }

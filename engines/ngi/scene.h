@@ -37,6 +37,7 @@ class MessageQueue;
 class Interact;
 class GameProject;
 class BehaviorController;
+class DialogController;
 class DialogPart;
 class MctlCompound;
 class PhysListener;
@@ -61,6 +62,23 @@ struct RoamingObjectParam {
 struct RoamingParamItem {
 	uint _key;
 	RoamingObjectParam _param;
+};
+
+/** The .FA file of a scene: animations of other scenes that it takes over (Fa, 36 bytes) */
+class Fa : public CObject {
+public:
+	/** The animation of a scene (the 4 byte entries of the list) */
+	struct Entry {
+		uint16 _sceneId;
+		uint16 _aniId;
+	};
+
+	/** Fa_ctorFromArchive (47C220) */
+	bool load(MfcArchive &file) override;
+
+	uint16 _id = 0;
+	Common::String _title;
+	Common::Array<Entry> _entries;
 };
 
 class Scene : public Background {
@@ -226,6 +244,8 @@ class Scene : public Background {
 	bool isTalked(uint partId) const;
 	uint getCurTalkId() const;
 	DialogPart *findDialogPart(uint partId) const;
+	/** CScene +208 (200502): the dialogs of the scene, owned, null without them */
+	DialogController *_dialogs = nullptr;
 	void onGuiEvent(const Common::String &id, const Common::String &event);
 	// CScene +212: the XML queues, owned. From >= 201501 they run in place and Update polls them;
 	// the queues of SC_COMMON are copied in by CFPController::OnSceneInit (shared before 201501)
@@ -261,7 +281,8 @@ class Scene : public Background {
 	Common::Array<MessageQueue *> _deleteAfterQueues;
 	/** The scene is being deleted: its queues do not look for animations pointing to them */
 	bool _destroying = false;
-	// PtrList _faObjectList; // not used
+	/** CScene +144: the .FA lists of the scene (2000 builds), owned */
+	Common::Array<Fa *> _faObjects;
 	Common::ScopedPtr<Shadows> _shadows;
 	Common::ScopedPtr<SoundList> _soundList;
 	Common::ScopedPtr<BehaviorController> _behaviorController;
@@ -269,7 +290,7 @@ class Scene : public Background {
 	int16 _sceneId;
 	Common::String _sceneName;
 	int _field_BC;
-	Common::ScopedPtr<NGIArchive> _libHandle;
+	Common::ScopedPtr<Common::Archive> _libHandle;
 
   public:
 	Scene();
@@ -280,9 +301,15 @@ class Scene : public Background {
 	bool load(MfcArchive &file) override;
 
 	void initStaticANIObjects();
+	/** Scene_load (40E590): the shadows of the files of the scene */
+	virtual void loadShadows();
 	using GameObject::init;
 	void init();
 	virtual void render(bool clear = true);
+	/** Scene_draw (43D5D0, slot 5), 200408: render without the scrolling update */
+	virtual void draw();
+	/** The objects of the Windows render, in z order (Scene_draw, Scene_render after the scrolling) */
+	void drawObjects();
 	void renderMiddleLayer();
 	void renderShown(VisibleObject *object);
 	/** CScene::RenderDbg: outlines, enabled with --debugflags=bounds */
@@ -372,7 +399,8 @@ class Scene : public Background {
 	void addGameObject(Entrance &entrance);
 	uint _objectOrder = 0;
 
-	void setPictureObjectsFlag4();
+	/** Scene_setPictureObjectsFlag4 (403F20): the pictures are shown (200408 hides them with false) */
+	void setPictureObjectsFlag4(bool visible = true);
 	PictureObject *findPictureObjectById(int objId, int flags);
 	/** CScene::GetFirstPictureObject (11F79C), GetNextPictureObject (11F7B8): in map order */
 	PictureObject *getFirstPictureObject() const;
@@ -451,6 +479,8 @@ class SceneTag : public CObject {
 
  public:
 	SceneTag();
+	/** SceneTag_ctor (42DC40, 200502): the tag of a scene that is made */
+	explicit SceneTag(Scene *scene);
 	~SceneTag() override;
 
 	bool load(MfcArchive &file) override;

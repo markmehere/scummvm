@@ -74,7 +74,7 @@ public:
 	// Scripts order what they draw with numbers of their own. The scene also
 	// tells which stream it is in, which can zoom into what it draws.
 	// Before Nancy26, records of the same z draw in the order they were made
-	void setScriptZ(double z, const SceneContext &context, uint32 recordOrder = 0);
+	void setScriptZ(double z, const SceneContext &context, uint32 recordOrder = 0, uint8 partOrder = 0);
 
 	// Draws something that isn't a record at a script z, in a stream that is the
 	// given steps in front
@@ -260,6 +260,7 @@ public:
 	void onSave(const Common::String &saveName) override;
 	void onDie() override { callFunction("OnDie"); }
 	bool hasMessagingName(const Common::String &name) override;
+	bool isSkippable() const override;
 
 	// Nancy22: takes a name to get messages under, or gives it up with an empty one
 	bool setMessagingName(const Common::String &name, bool takeOver);
@@ -279,6 +280,7 @@ private:
 	// what it shows
 	Graphics::ManagedSurface _renderSurface;
 	RecordGraphic *_canvas = nullptr;
+	bool _isCanvasClear = true;	// whether none of what the canvas shows can be seen
 
 	Common::String _messagingName;	// Nancy22, from SetMessagingName
 };

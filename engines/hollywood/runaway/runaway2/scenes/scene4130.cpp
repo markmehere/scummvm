@@ -92,8 +92,7 @@ bool performAction(RunawayEngine &vm, uint action) {
 		if (action < 306)
 			vm.approach(tank ? 718 : 275, tank ? 332 : 440, tank ? 0 : 7);
 		if (action < 306 && !vm.flag(door)) {
-			vm.sayGlobal(303, 2);
-			vm.animate(tank ? 23 : 21, 0, tank ? 26 : 25);
+			vm.tryYachtDoor(tank ? 23 : 21, tank ? 26 : 25);
 			vm.setFlag(door);
 			break;
 		}
@@ -272,13 +271,15 @@ void RunawayEngine::enterStairwell(uint entry) {
 	} else if (wine) {
 		say(80, 10);
 		reply(90, 10);
-		approach(687, 408, 2);
+		approach(687, 408, 3);
+		moveHead(RunawayHeadMovement::kDown, 1);
 		say(0);
 		reply(0, 1);
 		say(0, 2);
 		reply(0, 3);
+		delay(250);
 		say(0, 4);
-		reach(4, 3);
+		reach(4, 2);
 		changeFlag(kTookWine);
 		showItem(kJugs, 1);
 		say(0, 5);
@@ -363,9 +364,6 @@ void RunawayEngine::drawStairwell() {
 	drawGraphic(5, hall);
 	drawGraphic(13, anim == 21 ? 126 + frame : hall);
 	drawGraphic(7, anim == 23 ? 126 : doorFrame(7));
-	if (flag(kOfferedWine) && !flag(kTookWine))
-		drawGraphic(38, 1);
-
 	const uint mouth = _speechIndex >= 0 ? _audio.mouth(_system->getMillis() - _speechStart) : 0;
 	if (anim == 15)
 		drawGraphic(15, frame);
@@ -379,6 +377,8 @@ void RunawayEngine::drawStairwell() {
 		drawBrian();
 	else
 		drawActor();
+	if (flag(kOfferedWine) && !flag(kTookWine))
+		drawGraphic(38, 1);
 	if (has(kCaseKey))
 		drawGraphic(37);
 	drawGraphic(4);

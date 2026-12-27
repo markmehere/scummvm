@@ -72,6 +72,15 @@ uint NGIEngine::loadFonts() {
 	return size;
 }
 
+// D6516: what a text of this language is in the other one, for the strings that the managers keep
+void TextContainer::retranslation(const TextContainer &other, Common::StringMap &map) const {
+	for (const auto &entry : _strings) {
+		const Common::String &text = other._strings.getValOrDefault(entry._key, entry._value);
+		if (text != entry._value && !entry._value.empty() && !map.contains(entry._value))
+			map[entry._value] = text;
+	}
+}
+
 namespace {
 
 // the escapes of CTextContainer::Load: \n, \t, \0 and \^ (a backslash)
@@ -353,7 +362,7 @@ void BitmapFont::clearGlyphs() {
 bool BitmapFont::create(const Common::Path &path) {
 	Common::ScopedPtr<XmlNode> document(loadXmlDocument(path));
 	if (!document || !init(*document, path)) {
-		warning("Could not read bitmap font %s", path.toString().c_str());
+		warning("Could not read bitmap font %s", transCyrillic(path.toString()));
 		return false;
 	}
 	return true;
@@ -362,7 +371,7 @@ bool BitmapFont::create(const Common::Path &path) {
 bool BitmapFont::load(const Common::Path &path) {
 	BitmapFont font;
 	if (!font.create(path) || !font.loadPages() || font._glyphs.empty()) {
-		warning("Could not load bitmap font %s", path.toString().c_str());
+		warning("Could not load bitmap font %s", transCyrillic(path.toString()));
 		return false;
 	}
 	*this = Common::move(font);

@@ -22,13 +22,13 @@
 #include "engines/metaengine.h"
 #include "ngi/ngi.h"
 
-#include "ngi/fullpipe/constants.h"
+#include "ngi/adv/fullpipe/constants.h"
 #include "ngi/gameloader.h"
 #include "ngi/messages.h"
 #include "ngi/modal.h"
 #include "ngi/motion.h"
-#include "ngi/fullpipe/objectnames.h"
-#include "ngi/fullpipe/scenes.h"
+#include "ngi/adv/fullpipe/objectnames.h"
+#include "ngi/adv/fullpipe/scenes.h"
 #include "ngi/statics.h"
 
 #include "engines/savestate.h"
@@ -390,12 +390,42 @@ static bool checkSkipVideo(const Common::Event &event) {
 	case Common::EVENT_QUIT:
 	case Common::EVENT_RETURN_TO_LAUNCHER:
 		return true;
+	case Common::EVENT_KEYDOWN:
+		// ModalVideoPlayer_handleMessage (42D980): Enter, ESC and space end the video
+		return g_ngi->_game->videoEndsOnKey() && (event.kbd.keycode == Common::KEYCODE_RETURN ||
+				event.kbd.keycode == Common::KEYCODE_ESCAPE || event.kbd.keycode == Common::KEYCODE_SPACE);
+	case Common::EVENT_LBUTTONDOWN:
+	case Common::EVENT_RBUTTONDOWN:
+		// ModalVideoPlayer_handleMessage (428020): the mouse buttons end the video of popovich
+		return g_ngi->_game->videoEndsOnMouse();
 	default:
 		return false;
 	}
 }
 
+// ModalVideoPlayer_ctor (427EF0, dobrynya 424510): popovich stops the sounds and the music
+ModalVideoPlayer::ModalVideoPlayer() {
+	g_ngi->_game->onVideoPlayerCreated();
+}
+
+// ModalVideoPlayer_init (424640): the movie is over, the command is posted
+bool ModalVideoPlayer::init(int counterdiff) {
+	if (_endCommand) {
+		_endCommand->postMessage();
+		_endCommand = nullptr;
+	}
+
+	return false;
+}
+
 void ModalVideoPlayer::play(const char *filename) {
+	// ModalVideoPlayer_init (42D940, 427FE0) hides the cursor while the video plays
+	if (g_ngi->_game->videoHidesCursor())
+		g_ngi->setCursor(0);
+
+	// ModalVideoPlayer_play (428080): the screen is black before the video starts
+	g_ngi->_game->onVideoPlay();
+
 	if (!_decoder.loadFile(filename))
 		return;
 
@@ -435,6 +465,7 @@ void ModalVideoPlayer::play(const char *filename) {
 
 finish:
 	_decoder.close();
+	g_ngi->_game->onVideoEnd();
 }
 
 MapWindow::MapWindow() {

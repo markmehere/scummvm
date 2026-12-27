@@ -178,7 +178,18 @@ bool cabinAction(RunawayEngine &vm, uint action) {
 		case 306: vm.say(42, 2 + vm.randomVariant(2)); return true;
 		case 308: vm.say(42, 2 * vm.randomVariant(2)); return true;
 		case 322: vm.say(42, 1 + vm.randomVariant(2)); return true;
-		case 362: case 363: vm.say(42, vm.randomVariant(3)); return true;
+		case 362: case 363: {
+			const uint remark = vm.randomVariant(vm.restoredContentEnabled() ? 5 : 3);
+			if (remark < 3) {
+				vm.say(42, remark);
+			} else if (remark == 3) {
+				vm.say(63);
+				vm.say(63, 1);
+			} else {
+				vm.say(63, 2);
+			}
+			return true;
+		}
 		case 304: case 316: case 318: case 320: case 324: case 326: case 328:
 			vm.say(42, vm.randomVariant(4));
 			return true;
@@ -211,7 +222,7 @@ bool cabinAction(RunawayEngine &vm, uint action) {
 	case 308:
 		vm.say(8);
 		vm.approach(593, 409, 7);
-		vm.reach(5, 0);
+		vm.reach(5, 3);
 		vm.changeFlag(kTookGrog);
 		vm.receive(kGrog, 8, 1, 1);
 		break;
@@ -267,20 +278,30 @@ bool cabinAction(RunawayEngine &vm, uint action) {
 		vm.say(action - 300, vm.randomVariant(3));
 		break;
 	case 321:
-		vm.say(21, !free ? 0 : vm.flag(kGuardGone) ? 3 : vm.flag(kMetGuard) ? 2 : 1);
+		if (!free || !vm.flag(kMetGuard) || vm.flag(kGuardGone)) {
+			vm.say(21, !free ? 0 : vm.flag(kGuardGone) ? 3 : 1);
+		} else {
+			vm.say(21, vm.flag(kSawGuard) ? 1 + vm.randomVariant(2) : 2);
+			vm.setFlag(kSawGuard);
+		}
 		break;
 	case 322:
 		if (vm.flag(kLoadedDragon)) {
-			vm.say(21, 2);
+			vm.say(vm.restoredContentEnabled() && !vm.flag(kGuardGone) && vm.randomVariant(2) ? 22 : 21, 2);
 			break;
 		}
 		if (!vm.flag(kDoorOpen)) {
-			if (!vm.flag(kMetGuard) && !vm.flag(kGuardGone))
+			if (!vm.flag(kMetGuard) && !vm.flag(kGuardGone)) {
 				vm.say(22);
+			} else if (vm.flag(kGuardGone) && !vm.flag(kLeftCabinAfterGuard)) {
+				vm.say(22, 1);
+			}
 			vm.approach(1049, 338, 1);
 			vm.animate(18, 0, 27);
 			vm.changeFlag(kDoorOpen);
 		}
+		if (vm.flag(kGuardGone))
+			vm.setFlag(kLeftCabinAfterGuard);
 		vm.approach(1172, 299, 1);
 		vm.goTo(5032);
 		break;
@@ -374,13 +395,28 @@ bool cabinAction(RunawayEngine &vm, uint action) {
 		vm.animate(21, 0, 56);
 		vm.changeFlag(kLoadedDragon);
 		vm.queueTake(kDragonTongue);
+		if (vm.restoredContentEnabled() && vm.flag(kMetGuard)) {
+			vm.approach(1049, 338, 4);
+			vm.say(38, 1);
+		}
 		break;
 	case 339:
 		feedParrot(vm);
 		break;
 	case 340:
-		if (!vm.flag(kMetCamille) || !vm.flag(kFoundNail)) {
-			vm.say(40, vm.flag(kMetCamille));
+		if (!vm.flag(kMetCamille)) {
+			if (vm.flag(kOfferedOpener) && vm.randomVariant(2))
+				vm.sayGlobal(32, vm.randomVariant(2));
+			else
+				vm.say(40);
+			vm.setFlag(kOfferedOpener);
+		} else if (!vm.flag(kFoundNail)) {
+			switch (vm.flag(kWarnedCamille) ? vm.randomVariant(3) : 0) {
+			case 0: vm.say(40, 1); break;
+			case 1: vm.sayGlobal(24); break;
+			case 2: vm.sayGlobal(32, vm.randomVariant(2)); break;
+			}
+			vm.setFlag(kWarnedCamille);
 		} else if (!vm.flag(kRemovedNail)) {
 			vm.say(40, 2);
 			vm.reply(40, 3);
@@ -449,8 +485,15 @@ bool cabinAction(RunawayEngine &vm, uint action) {
 			vm.say(48, free);
 		break;
 	case 349:
-		if (!free) vm.say(49);
-		else vm.sayGlobal(vm.randomVariant(2) ? 4 : 2);
+		if (free) {
+			vm.sayGlobal(vm.randomVariant(2) ? 4 : 2);
+		} else {
+			if (vm.flag(kTriedShackles) && vm.randomVariant(2))
+				vm.sayGlobal(5);
+			else
+				vm.say(49);
+			vm.setFlag(kTriedShackles);
+		}
 		break;
 	case 350: vm.sayGlobal(17, vm.randomVariant(2)); break;
 	case 357: vm.sayGlobal(24); break;
@@ -462,7 +505,12 @@ bool cabinAction(RunawayEngine &vm, uint action) {
 		vm.setFlag(kSawSword);
 		break;
 	case 362: case 363:
-		vm.say(62, vm.flag(kSawSword) ? vm.randomVariant(2) : 1);
+		if (!vm.flag(kTriedSword)) {
+			vm.say(24);
+			vm.setFlag(kTriedSword);
+		} else {
+			vm.say(62, vm.flag(kSawSword) ? vm.randomVariant(2) : 1);
+		}
 		break;
 	case 364:
 		vm.say(64, vm.flag(kSawVase) ? 1 + vm.randomVariant(3) : 0);
@@ -481,9 +529,17 @@ bool cabinAction(RunawayEngine &vm, uint action) {
 		vm.say(65, vm.flag(kSpat) ? 5 : 1);
 		vm.setFlag(kSpat);
 		break;
-	case 366: case 367:
-		if (vm.flag(kSawVase)) vm.say(66, action == 367);
-		else vm.sayGlobal(14, vm.randomVariant(3));
+	case 366:
+		if (vm.flag(kSawVase) && vm.randomVariant(2))
+			vm.say(66);
+		else
+			vm.sayGlobal(17, vm.randomVariant(2));
+		break;
+	case 367:
+		if (vm.flag(kSawVase))
+			vm.say(66, 1);
+		else
+			vm.sayGlobal(14, vm.randomVariant(3));
 		break;
 	case 368:
 		vm.approach(1049, 338, 1);
@@ -616,6 +672,8 @@ void RunawayEngine::enterCabin(uint entry) {
 		_position = Common::Point(1150, 393);
 		animate(32, 11, 1);
 		setPosition(1150, 393, 3);
+		if (_restoredContent)
+			say(18, 1 + randomVariant(flag(kAskedBeacon) ? 3 : 2));
 		break;
 	}
 }
@@ -829,8 +887,8 @@ void RunawayEngine::talkInCabin(const Topic &topic) {
 		case 60: case 63:
 			setFlag(kCamilleStory);
 			next = 0;
-			for (uint i = 0; i < _room->topicCount; ++i) {
-				if (_room->topics[i].page == 20 && _available[i])
+			for (const Topic &choice : _topics) {
+				if (choice.page == 20 && choice.available)
 					next = 20;
 			}
 			if (!next)

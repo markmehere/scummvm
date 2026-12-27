@@ -246,7 +246,9 @@ MODULE_OBJS = \
 	runaway/runaway1/scenes/town.o \
 	runaway/runaway1/ui.o \
 	runaway/runaway1/video.o \
+	runaway/graphics.o \
 	runaway/menu.o \
+	runaway/ui.o \
 	runaway/video.o \
 	runaway/runaway2/audio.o \
 	runaway/runaway2/engine.o \
@@ -261,7 +263,11 @@ MODULE_OBJS = \
 	runaway/runaway2/scenes/ending.o \
 	runaway/runaway2/saveload.o \
 	runaway/runaway2/scenes/scene.o \
+	runaway/runaway2/scenes/sound.o \
 	runaway/runaway2/scenes/chapter1.o \
+	runaway/runaway2/scenes/chapter2.o \
+	runaway/runaway2/scenes/chapter3.o \
+	runaway/runaway2/scenes/chapter4.o \
 	runaway/runaway2/scenes/chapter5.o \
 	runaway/runaway2/scenes/chapter6.o \
 	runaway/runaway2/scenes/scene1050.o \
@@ -269,10 +275,31 @@ MODULE_OBJS = \
 	runaway/runaway2/scenes/scene1090.o \
 	runaway/runaway2/scenes/scene1100.o \
 	runaway/runaway2/scenes/scene1110.o \
+	runaway/runaway2/scenes/scene2010.o \
 	runaway/runaway2/scenes/scene2030.o \
+	runaway/runaway2/scenes/scene2040.o \
+	runaway/runaway2/scenes/scene2050.o \
 	runaway/runaway2/scenes/scene2060.o \
 	runaway/runaway2/scenes/scene2070.o \
 	runaway/runaway2/scenes/scene2080.o \
+	runaway/runaway2/scenes/scene2090.o \
+	runaway/runaway2/scenes/scene3010.o \
+	runaway/runaway2/scenes/scene3020.o \
+	runaway/runaway2/scenes/scene3030.o \
+	runaway/runaway2/scenes/scene3040.o \
+	runaway/runaway2/scenes/scene3050.o \
+	runaway/runaway2/scenes/scene3090.o \
+	runaway/runaway2/scenes/scene3100.o \
+	runaway/runaway2/scenes/scene3110.o \
+	runaway/runaway2/scenes/scene3120.o \
+	runaway/runaway2/scenes/scene3130.o \
+	runaway/runaway2/scenes/scene3140.o \
+	runaway/runaway2/scenes/scene3150.o \
+	runaway/runaway2/scenes/scene3170.o \
+	runaway/runaway2/scenes/scene3180.o \
+	runaway/runaway2/scenes/scene3190.o \
+	runaway/runaway2/scenes/scene3200.o \
+	runaway/runaway2/scenes/scene3210.o \
 	runaway/runaway2/scenes/scene4080.o \
 	runaway/runaway2/scenes/scene4090.o \
 	runaway/runaway2/scenes/scene4100.o \
@@ -285,7 +312,86 @@ MODULE_OBJS = \
 	runaway/runaway2/scenes/scene5030.o \
 	runaway/runaway2/scenes/scene5040.o \
 	runaway/runaway2/scenes/scene5050.o \
-	runaway/runaway2/scenes/scene5070.o
+	runaway/runaway2/scenes/scene5070.o \
+	runaway/runaway2/scenes/scene7010.o \
+	runaway/runaway2/scenes/scene7020.o \
+	runaway/runaway2/scenes/scene7030.o \
+	runaway/runaway2/scenes/scene7040.o \
+	runaway/runaway2/scenes/scene7050.o \
+	runaway/runaway2/scenes/scene7060.o \
+	runaway/runaway2/scenes/scene7070.o \
+	runaway/runaway2/scenes/scene7080.o \
+	runaway/runaway2/scenes/scene7100.o \
+	runaway/runaway2/scenes/scene7120.o \
+	runaway/runaway2/scenes/scene7130.o \
+	runaway/runaway3/almanac.o \
+	runaway/runaway3/engine.o \
+	runaway/runaway3/graphics.o \
+	runaway/runaway3/hotspots.o \
+	runaway/runaway3/menu.o \
+	runaway/runaway3/ui.o \
+	runaway/runaway3/video.o \
+	runaway/runaway3/scenes/intro.o \
+	runaway/runaway3/scenes/ending.o \
+	runaway/runaway3/saveload.o \
+	runaway/runaway3/scenes/scene.o \
+	runaway/runaway3/scenes/sound.o \
+	runaway/runaway3/scenes/chapter1.o \
+	runaway/runaway3/scenes/chapter2.o \
+	runaway/runaway3/scenes/chapter3.o \
+	runaway/runaway3/scenes/chapter4.o \
+	runaway/runaway3/scenes/chapter5.o \
+	runaway/runaway3/scenes/chapter6.o \
+	runaway/runaway3/scenes/scene1010.o \
+	runaway/runaway3/scenes/scene1020.o \
+	runaway/runaway3/scenes/scene1030.o \
+	runaway/runaway3/scenes/scene1040.o \
+	runaway/runaway3/scenes/scene1050.o \
+	runaway/runaway3/scenes/scene1060.o \
+	runaway/runaway3/scenes/scene1070.o \
+	runaway/runaway3/scenes/scene1080.o \
+	runaway/runaway3/scenes/scene1090.o \
+	runaway/runaway3/scenes/scene1100.o \
+	runaway/runaway3/scenes/scene1110.o \
+	runaway/runaway3/scenes/scene1120.o \
+	runaway/runaway3/scenes/scene2010.o \
+	runaway/runaway3/scenes/scene2020.o \
+	runaway/runaway3/scenes/scene2030.o \
+	runaway/runaway3/scenes/scene2040.o \
+	runaway/runaway3/scenes/scene2050.o \
+	runaway/runaway3/scenes/scene2070.o \
+	runaway/runaway3/scenes/scene2080.o \
+	runaway/runaway3/scenes/scene2100.o \
+	runaway/runaway3/scenes/scene2110.o \
+	runaway/runaway3/scenes/scene2120.o \
+	runaway/runaway3/scenes/scene2130.o \
+	runaway/runaway3/scenes/scene2140.o \
+	runaway/runaway3/scenes/scene2150.o \
+	runaway/runaway3/scenes/scene2160.o \
+	runaway/runaway3/scenes/scene2190.o \
+	runaway/runaway3/scenes/scene2200.o \
+	runaway/runaway3/scenes/scene2990.o \
+	runaway/runaway3/scenes/scene3010.o \
+	runaway/runaway3/scenes/scene3020.o \
+	runaway/runaway3/scenes/scene3030.o \
+	runaway/runaway3/scenes/scene3060.o \
+	runaway/runaway3/scenes/scene3070.o \
+	runaway/runaway3/scenes/scene3080.o \
+	runaway/runaway3/scenes/scene3090.o \
+	runaway/runaway3/scenes/scene3100.o \
+	runaway/runaway3/scenes/scene3110.o \
+	runaway/runaway3/scenes/scene3120.o \
+	runaway/runaway3/scenes/scene3150.o \
+	runaway/runaway3/scenes/scene5010.o \
+	runaway/runaway3/scenes/scene5030.o \
+	runaway/runaway3/scenes/scene5040.o \
+	runaway/runaway3/scenes/scene6010.o \
+	runaway/runaway3/scenes/scene6020.o \
+	runaway/runaway3/scenes/scene6030.o \
+	runaway/runaway3/scenes/scene6040.o \
+	runaway/runaway3/scenes/scene6050.o \
+	runaway/runaway3/scenes/scene6060.o \
+	runaway/runaway3/scenes/scene7010.o
 
 # This module can be built as a plugin
 ifeq ($(ENABLE_HOLLYWOOD), DYNAMIC_PLUGIN)

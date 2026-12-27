@@ -63,6 +63,7 @@ public:
 	explicit RunawayStrings(Common::Language language) : _language(language) {}
 	Common::Language language() const { return _language; }
 	Common::CodePage codePage() const { return codePage(_language); }
+	Common::CodePage windowsCodePage() const { return _language == Common::HU_HUN ? Common::kWindows1250 : Common::kWindows1252; }
 	static Common::CodePage codePage(Common::Language language);
 	bool load();
 	bool loadTurtleDemo();
@@ -71,7 +72,7 @@ public:
 	Common::U32String menuText(TextId id, bool fullGame) const;
 	Common::U32String menuHelp(const char *control) const;
 	Common::U32String itemName(byte chapter, byte item) const;
-	Common::U32String hotspotName(uint16 scene, byte hotspot) const;
+	Common::U32String hotspotName(uint16 scene, byte hotspot, bool demo = false) const;
 	Common::U32String sceneActionCaption(uint16 scene, byte hotspot, byte item, bool look, const char *variant = nullptr) const;
 	Common::U32String combinationCaption(byte chapter, byte item, byte target) const;
 	static Common::U32String formatActionCaption(const Common::U32String &pattern, const Common::U32String &item, const Common::U32String &target);

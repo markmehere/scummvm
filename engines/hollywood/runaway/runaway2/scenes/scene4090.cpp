@@ -52,7 +52,7 @@ const ItemAction kItems[] = {
 };
 
 const Response kResponses[] = {
-	{320, 20}, {321, 21}, {325, 25}, {333, 33}
+	{320, 20}, {325, 25}, {333, 33}
 };
 
 const Topic kTopics[] = {
@@ -83,7 +83,7 @@ const Topic kTopics[] = {
 	{13, 1, 13, 61, 61, true, true},
 	{13, 2, 13, 62, 62, false, true},
 	{13, 3, 0, 63, 63, true, false},
-	{70, 0, 255, 70, 70, true, true},
+	{70, 0, 255, 70, 255, true, true},
 	{70, 1, 70, 73, 73, true, true},
 	{70, 2, 80, 75, 75, true, true},
 	{70, 3, 70, 76, 76, true, true},
@@ -132,11 +132,13 @@ bool performAction(RunawayEngine &vm, uint action) {
 		vm.say(13, vm.randomVariant(2));
 		vm.setFlag(kSawCommandPost);
 		break;
-	case 332:
-		if (!vm.flag(kJugContents))
+	case 321: case 332:
+		if (action == 332 && !vm.flag(kJugContents))
 			vm.sayGlobal(300);
-		else
+		else if (vm.randomVariant(2))
 			vm.say(21);
+		else
+			vm.sayGlobal(24);
 		break;
 	default: return false;
 	}
@@ -248,6 +250,10 @@ void RunawayEngine::enterWheelhouse(uint entry) {
 		if (flag(kNeedMagnets)) {
 			reply(0, 60);
 			say(0, 61);
+			if (_restoredContent) {
+				reply(0, 62);
+				say(0, 63);
+			}
 		} else {
 			say(0, 45);
 			reply(0, 46);
@@ -277,7 +283,7 @@ void RunawayEngine::talkToSushi(const Topic &topic) {
 		setFlag(kPassword);
 		break;
 	case 24:
-		if (!flag(kAskedJoshua)) {
+		if (!flag(kAskedJoshua) || !randomVariant(4)) {
 			reply(90, 27);
 			say(80, 28);
 			reply(90, 28);
@@ -286,6 +292,10 @@ void RunawayEngine::talkToSushi(const Topic &topic) {
 		break;
 	case 30: setFlag(kAskedCrewSize); break;
 	case 31:
+		if (!flag(kSaidByeToSushi)) {
+			reply(90, 32);
+			setFlag(kSaidByeToSushi);
+		}
 		if (_entry == 4093) {
 			approach(415, 492, 4);
 			say(80, 32);
@@ -296,8 +306,9 @@ void RunawayEngine::talkToSushi(const Topic &topic) {
 	case 40:
 		if (flag(kMetDean)) {
 			say(80, 41);
-			reply(90, 41);
+			reply(90, flag(kAskedSushiAboutShow) && randomVariant(4) ? 42 : 41);
 		}
+		setFlag(kAskedSushiAboutShow);
 		break;
 	case 43:
 		reply(90, flag(kAskedFriends) && randomVariant(4) ? 45 : 44);
@@ -307,7 +318,14 @@ void RunawayEngine::talkToSushi(const Topic &topic) {
 		if (!flag(kMetDean))
 			reply(90, 50);
 		break;
-	case 70: goTo(flag(kNeedMagnets) ? 4084 : 4083); break;
+	case 70:
+		if (_restoredContent && flag(kNeedMagnets)) {
+			reply(90, 71);
+			say(80, 72);
+		}
+		reply(90, 70);
+		goTo(flag(kNeedMagnets) ? 4084 : 4083);
+		break;
 	case 73:
 		say(80, 74);
 		reply(90, 74);
@@ -416,6 +434,12 @@ void RunawayEngine::drawWheelhouse() {
 	} else {
 		drawGraphic(18, anim == 20 ? MIN(123U, 103 + frame) : speaking ? 60 + mouth : _npcFrame);
 		drawActor();
+	}
+	if (anim && walkZone(_position) == 4)
+		drawGraphic(6);
+	if (!flag(kMetSushi)) {
+		drawGraphic(26);
+		drawGraphic(27);
 	}
 	drawGraphic(4, 0, 120 - _camera.x / 2);
 }

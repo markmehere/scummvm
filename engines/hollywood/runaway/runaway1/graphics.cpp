@@ -82,9 +82,12 @@ bool loadRunawaySurface(ChunkArchive &archive, uint chunk, int width, int height
 
 bool loadRunawayMask(ChunkArchive &archive, int width, int height, Common::Array<byte> &mask, Common::Array<byte> &maps, uint chunk) {
 	Common::Array<byte> packed;
-	if (width <= 0 || height <= 0 || (uint64)width * height > 16 * 1024 * 1024 ||
-			!archive.readVariableChunk(chunk, packed) || packed.size() % 3 ||
-			!archive.readVariableChunk(chunk + 1, maps) || maps.size() != 1536)
+	return archive.readVariableChunk(chunk, packed) && archive.readVariableChunk(chunk + 1, maps) &&
+		maps.size() == 1536 && decodeRunawayMask(packed, width, height, mask);
+}
+
+bool decodeRunawayMask(const Common::Array<byte> &packed, int width, int height, Common::Array<byte> &mask) {
+	if (width <= 0 || height <= 0 || (uint64)width * height > 16 * 1024 * 1024 || packed.size() % 3)
 		return false;
 	mask.resize(width * height);
 	// Each run is (byte value, uint16 length). The first four 256-byte tables
@@ -371,7 +374,8 @@ bool RunawayActor::setFrame(uint facing, uint frame, int headFrame) {
 		const byte headFacings[kFacings] = {0, 1, 2, 2, 3, 4, 4, 5};
 		const uint headFacing = headFacings[facing];
 		const Common::Array<byte> &headBank = _headBanks[headFacing];
-		const byte *head = _headDescriptors.data() + (headFacing * _headFrames + headFrame) * 32;
+		const byte *heads = _headDescriptors.data() + headFacing * _headFrames * 32;
+		const byte *head = heads + headFrame * 32;
 		const uint headEnd = headFrame + 1 < (int)_headFrames ? READ_LE_UINT32(head + 32) : headBank.size();
 		const uint clearHeight = _museum ? _headHeight - head[8] : _headHeight;
 		if (clearHeight > _headHeight)
@@ -380,6 +384,11 @@ bool RunawayActor::setFrame(uint facing, uint frame, int headFrame) {
 		if (_wideIndices)
 			memset(_shadow.data(), 0, _shadow.size());
 		memset(_opacity.data(), 0, _width * clearHeight);
+		// In SP3-SP5 the centred blink only supplies the eyes. Facing away,
+		// it has no colour spans at all. Draw it over the neutral head.
+		if (_wideIndices && _turtleSet >= 3 && headFrame == 9 &&
+				!decodeFrame(headBank, heads, READ_LE_UINT32(heads + 32), true))
+			return false;
 		if (!decodeFrame(headBank, head, headEnd, true))
 			return false;
 	}
@@ -589,16 +598,21 @@ void RunawayActor::draw(Graphics::ManagedSurface &surface, const RenderParams &p
 		}
 		_paletteLight = light;
 	}
+	const byte *depths = maps.data() + 512;
+	const uint16 *pixels = _pixels.data();
+	const byte *opacityMap = _opacity.data();
+	const byte *shadows = _shadow.data();
 	for (int y = bounds.top; y < bounds.bottom; ++y) {
 		uint16 *out = (uint16 *)surface.getBasePtr(bounds.left, y);
+		const byte *maskRow = mask.data() + ((y - roomTop) * params.roomWidth + bounds.left + params.camera.x);
 		const int sourceY = (y - originY) * 256 / scale;
-		for (int x = bounds.left; x < bounds.right; ++x, ++out) {
-			const byte depth = maps[512 + mask[(y - roomTop) * params.roomWidth + x + params.camera.x]];
+		for (int x = bounds.left; x < bounds.right; ++x, ++out, ++maskRow) {
+			const byte depth = depths[*maskRow];
 			if (depth && (depth >= ARRAYSIZE(params.depthY) || params.position.y <= params.depthY[depth]))
 				continue;
 			const int sourceX = (x - originX) * 256 / scale;
 			const int source = sourceY * _width + sourceX;
-			uint color = palette[_pixels[source]], opacity = _opacity[source], shadow = _shadow[source];
+			uint color = palette[pixels[source]], opacity = opacityMap[source], shadow = shadows[source];
 			if (params.antialias && scale < 256) {
 				// Native 0x426040 averages color, opacity and shadow over
 				// each source footprint; 0x426de0 takes a single sample.
@@ -609,12 +623,12 @@ void RunawayActor::draw(Graphics::ManagedSurface &surface, const RenderParams &p
 				for (int sy = sourceY; sy < endY; ++sy) {
 					for (int sx = sourceX; sx < endX; ++sx) {
 						const uint sample = sy * _width + sx;
-						const uint16 c = _opacity[sample] ? palette[_pixels[sample]] : 0;
+						const uint16 c = opacityMap[sample] ? palette[pixels[sample]] : 0;
 						r += c >> 11;
 						g += (c >> 5) & 63;
 						b += c & 31;
-						opacity += _opacity[sample];
-						shadow += _shadow[sample];
+						opacity += opacityMap[sample];
+						shadow += shadows[sample];
 					}
 				}
 				const uint count = (endX - sourceX) * (endY - sourceY);
@@ -622,8 +636,8 @@ void RunawayActor::draw(Graphics::ManagedSurface &surface, const RenderParams &p
 				opacity /= count;
 				shadow /= count;
 			}
-			if (shadow)
-				*out = blendRunaway565(0, *out, shadow / 2);
+			if (shadow && params.shadowStrength)
+				*out = blendRunaway565(0, *out, shadow * params.shadowStrength / 200);
 			if (opacity)
 				*out = blendRunaway565(color, *out, opacity);
 		}

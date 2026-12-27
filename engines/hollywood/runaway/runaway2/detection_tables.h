@@ -22,7 +22,7 @@
 #ifndef HOLLYWOOD_RUNAWAY_RUNAWAY2_DETECTION_TABLES_H
 #define HOLLYWOOD_RUNAWAY_RUNAWAY2_DETECTION_TABLES_H
 
-	// English GOG release. RESOURCE.000 stores mutable settings and chapter progress.
+	// GOG releases. RESOURCE.000 stores mutable settings and chapter progress.
 	{
 		"runaway2",
 		"GOG",
@@ -32,7 +32,42 @@
 		Common::EN_ANY,
 		Common::kPlatformWindows,
 		ADGF_UNSTABLE,
-		GUIO1(GUIO_NOMIDI)
+		GUIO2(GUIO_NOMIDI, GAMEOPTION_RESTORED_CONTENT)
+	},
+	{
+		"runaway2",
+		"GOG",
+		AD_ENTRY3s("RESOURCE.003", "4e1773632f78fe72e23f941153abbc79", 4233874,
+			"RESOURCE.A05", "af06ab7059f8d6434fadaeea311ead56", 6302010,
+			"RESOURCE.A10", "3460cf02a32f5b82a96bb8df62f18aae", 30231789),
+		Common::FR_FRA,
+		Common::kPlatformWindows,
+		ADGF_UNSTABLE,
+		GUIO2(GUIO_NOMIDI, GAMEOPTION_RESTORED_CONTENT)
+	},
+	// Spanish DVD release by FX Interactive.
+	{
+		"runaway2",
+		"DVD",
+		AD_ENTRY3s("RESOURCE.003", "6382097ff0792b4010aed005cfbc8699", 4509274,
+			"RESOURCE.A05", "af06ab7059f8d6434fadaeea311ead56", 6302010,
+			"RESOURCE.A10", "04ea3630283d0a4f41b4810250262fb6", 30244717),
+		Common::ES_ESP,
+		Common::kPlatformWindows,
+		ADGF_UNSTABLE,
+		GUIO2(GUIO_NOMIDI, GAMEOPTION_RESTORED_CONTENT)
+	},
+	// Hungarian DVD. The original hotspot labels are in the protected executable.
+	{
+		"runaway2",
+		"DVD",
+		AD_ENTRY3s("RESOURCE.003", "4e1773632f78fe72e23f941153abbc79", 4233874,
+			"RESOURCE.A05", "af06ab7059f8d6434fadaeea311ead56", 6302010,
+			"RESOURCE.A10", "eb08f5619bb212e5014bedcc58fd1f6a", 30276553),
+		Common::HU_HUN,
+		Common::kPlatformWindows,
+		ADGF_UNSTABLE,
+		GUIO2(GUIO_NOMIDI, GAMEOPTION_RESTORED_CONTENT)
 	},
 
 	{

@@ -34,7 +34,7 @@ const Hotspot kHotspots[] = {
 	{"SATURN", {1115, 515}, {1300, 465}, 303, 304, 0, 1, 3, 3, nullptr},
 	{"MUG", {1067, 496}, {1075, 453}, 305, 306, 0, 1, 1, 2, "TAKE A PEN FROM THE MUG"},
 	{"SKETCH PAD", {1115, 515}, {1300, 515}, 307, 308, 0, 0, 1, 2, nullptr},
-	{"STATUE", {595, 416}, {}, 309, 310, 0, 1, 1, 2, nullptr},
+	{"STATUE", {595, 416}, {595, 416}, 309, 310, 0, 1, 1, 2, nullptr},
 	{"WHAT MAY BE A NEW INVENTION BY SATURN", {1115, 515}, {1300, 515}, 311, 312, 0, 0, 1, 2, nullptr},
 	{"STRANGE YELLOW DEVICE", {1115, 515}, {1300, 465}, 313, 314, 0, 0, 1, 2, nullptr}
 };
@@ -103,10 +103,16 @@ const Topic kTopics[] = {
 	{30, 2, 0, 84, 70, true, true}
 };
 
-void askAboutDevice(RunawayEngine &vm) {
+void askAboutDevice(RunawayEngine &vm, bool alternateIntro = false) {
 	if (!vm.flag(kSawDevice)) {
-		vm.say(4);
-		vm.reply(4, 1);
+		if (alternateIntro) {
+			vm.say(0);
+			vm.reply(0, 1);
+			vm.say(0, 2);
+		} else {
+			vm.say(4);
+			vm.reply(4, 1);
+		}
 		vm.delay(400);
 		vm.reply(4, 2);
 		vm.say(4, 3);
@@ -193,14 +199,23 @@ bool performAction(RunawayEngine &vm, uint action) {
 		break;
 	case 310:
 		if (vm.flag(kTookTrident)) {
-			vm.say(10, 3);
+			if (vm.randomVariant(2))
+				vm.sayGlobal(7);
+			else {
+				vm.say(10);
+				vm.delay(400);
+				vm.say(10, 3);
+			}
 			break;
 		}
-		if (!vm.flag(kSawStatue))
+		if (!vm.flag(kSawStatue)) {
 			vm.say(9);
+			vm.setFlag(kSawStatue);
+		}
 		vm.say(10);
+		vm.delay(700);
 		vm.say(10, 1);
-		vm.reach(5, 3);
+		vm.reach(5, 0);
 		vm.changeFlag(kTookTrident);
 		vm.receive(kTrident, 10, 2);
 		break;
@@ -208,7 +223,7 @@ bool performAction(RunawayEngine &vm, uint action) {
 		vm.say(11, vm.flag(kSawDevice));
 		if (!vm.flag(kSawDevice)) {
 			vm.approach(1115, 515, 1);
-			askAboutDevice(vm);
+			askAboutDevice(vm, vm.restoredContentEnabled());
 		}
 		break;
 	case 312:
@@ -217,6 +232,8 @@ bool performAction(RunawayEngine &vm, uint action) {
 		} else if (vm.flag(kMagnetRequest) < 2) {
 			if (vm.flag(kAskedMagnets)) {
 				vm.say(12, 3);
+				if (vm.restoredContentEnabled())
+					vm.say(12, 4);
 			} else {
 				vm.approach(1115, 515, 1);
 				vm.say(12);
@@ -279,9 +296,19 @@ bool performAction(RunawayEngine &vm, uint action) {
 	case 322: vm.say(22); break;
 	case 325: vm.sayGlobal(11, 2); break;
 	case 328: case 331: vm.sayGlobal(21); break;
-	case 333: vm.sayGlobal(2); break;
+	case 333:
+		if (vm.randomVariant(2))
+			vm.sayGlobal(2);
+		else
+			vm.sayGlobal(14, vm.randomVariant(3));
+		break;
 	case 334: vm.sayGlobal(26); break;
-	case 336: vm.sayGlobal(vm.flag(kJugContents) ? 26 : 300); break;
+	case 336:
+		if (vm.flag(kJugContents) == 2)
+			vm.say(22);
+		else
+			vm.sayGlobal(vm.flag(kJugContents) ? 26 : 300);
+		break;
 	default: return false;
 	}
 	return true;
@@ -323,8 +350,11 @@ void RunawayEngine::enterWorkshop(uint entry) {
 void RunawayEngine::talkToSaturn(const Topic &topic) {
 	switch (topic.question) {
 	case 12:
-		say(80, 13);
-		reply(90, 13);
+		setFlag(kAskedSaturnAboutJoshua);
+		if (topic.answer == 12) {
+			say(80, 13);
+			reply(90, 13);
+		}
 		break;
 	case 15: setFlag(kAskedSub); break;
 	case 35:
@@ -347,6 +377,12 @@ void RunawayEngine::talkToSaturn(const Topic &topic) {
 		reply(90, 43);
 		if (!flag(kDivePlan))
 			setFlag(kDivePlan);
+		break;
+	case 45:
+		if (_restoredContent) {
+			say(80, 46);
+			reply(90, 46);
+		}
 		break;
 	case 70: case 75: case 80: case 84: say(80, 71); break;
 	case 72:
@@ -446,6 +482,7 @@ void RunawayEngine::drawWorkshop() {
 		if (flag(kMagnetRequest) && !flag(kTookMagnets))
 			drawGraphic(19, flag(kMagnetRequest));
 	}
+	drawGraphic(18);
 	if (anim == 7)
 		drawBrian();
 	else if (!_animation && anim == 23 && !_npcSpeaking)

@@ -56,7 +56,7 @@ static Scene *commandScene(Scene *queueScene, const Command *cmd) {
 }
 
 Command::Command() {
-	_field_3C = 1;
+	_freeWithQueue = 1;
 	_messageNum = 0;
 	_excFlags = 0;
 	_parId = 0;
@@ -67,7 +67,7 @@ Command::Command(Command *src) : Message(*src) {
 	_args = src->_args;
 	_mirror = src->_mirror;
 	_reverse = src->_reverse;
-	_field_3C = 1;
+	_freeWithQueue = 1;
 	_messageNum = src->_messageNum;
 	_excFlags = src->_excFlags;
 	_parId = src->_parId;
@@ -77,7 +77,7 @@ Command::Command(Command *src) : Message(*src) {
 Command::Command(int kind, bool wait) {
 	_cmd = kind;
 	_wait = wait;
-	_field_3C = 1;
+	_freeWithQueue = 1;
 	_messageNum = 0;
 	_excFlags = 2;
 	_parId = 0;
@@ -87,7 +87,7 @@ Command::Command(int kind, bool wait) {
 Command::Command(int kind) {
 	_cmd = kind;
 	_wait = false;
-	_field_3C = 1;
+	_freeWithQueue = 1;
 	_messageNum = 0;
 	_excFlags = 2;
 	_parId = 0;
@@ -103,7 +103,7 @@ static const char *const kCommandNames[] = {
 
 // CCommand::CCommand(CXmlNode &) (10EDBC): "cmd" number or name, "wait", the rest are parameters
 Command::Command(const XmlNode &node) {
-	_field_3C = 1;
+	_freeWithQueue = 1;
 	_messageNum = 0;
 	_excFlags = 2;
 	_parId = 0;
@@ -131,9 +131,15 @@ Command *Command::createClone() {
 	return new Command(this);
 }
 
+// ExCommand_dropSpecial (46CE40)
+void Command::dropSpecial() {
+	if (g_ngi->usesEngine2000() && _x == 271 && _y == 214 && _z == 180 && _cmd == 5 && _parentId == 1163)
+		_parentId = 0;
+}
+
 Command::Command(int parentId, int messageKind, int messageNum, int x, int y, int a7, int a8, int sceneClickX, int sceneClickY, int a11) :
 	Message(parentId, messageKind, x, y, a7, a8, sceneClickX, sceneClickY, a11) {
-	_field_3C = 1;
+	_freeWithQueue = 1;
 	_messageNum = messageNum;
 	_excFlags = 0;
 	_parId = 0;
@@ -208,7 +214,15 @@ bool Command::load(MfcArchive &file) {
 
 	_messageNum = file.readUint32LE();
 
-	_field_3C = 0;
+	// Command_load (40A0B0, 199705): the commands that start something do not wait for it
+	if (g_ngi->usesEngine1997()) {
+		if (_cmd >= 3 && _cmd <= 6)
+			_wait = 0;
+		else if (_cmd == 19)
+			_wait = 1;
+	}
+
+	_freeWithQueue = 0;
 
 	if (g_ngi->_gameProjectVersion >= 12) {
 		_excFlags = file.readUint32LE();
@@ -401,14 +415,14 @@ void Command::handle() {
 
 void Command::setf3c(int val) {
 	if (val != -1)
-		_field_3C = val;
+		_freeWithQueue = val;
 
 	_armed = 1;
 }
 
 void Command::firef34() {
 	if (_armed) {
-		if (_field_3C >= _param) {
+		if (_freeWithQueue >= _param) {
 			_armed = 0;
 
 			sendMessage();
@@ -572,7 +586,17 @@ MessageQueue::MessageQueue(MessageQueue *src, int parId, int field_38) : GameObj
 	_interruptState = src->_interruptState;
 	_field_38 = (field_38 == 0);
 
+	// MessageQueue_ctorCopy (46D300, 200008): without the copy flag it holds the commands of the other
+	const bool share = g_ngi->usesEngine2000() && field_38 == 0;
+
+	_sharesCommands = share;
+
 	for (Common::List<Command *>::iterator it = src->_commands.begin(); it != src->_commands.end(); ++it) {
+		if (share) {
+			_commands.push_back(*it);
+			continue;
+		}
+
 		Command *ex = (*it)->createClone();
 		ex->_excFlags |= 2; // the queue owns its commands
 
@@ -615,8 +639,19 @@ MessageQueue::~MessageQueue() {
 		Command *ex = *it;
 
 		// the 2015 queue owns every command, the Windows one only those with the flag
-		if (ex && (g_ngi->_gameVersion >= 201501 || (ex->_excFlags & 2)))
+		if (g_ngi->usesEngine1997()) {
+			// MessageQueue_dtor (40A800): a queue that shares frees only the owned commands
+			if (ex && (!_sharesCommands || (ex->_excFlags & 2)))
+				delete ex;
+		} else if (g_ngi->usesEngine2000()) {
+			// MessageQueue_dtor_ (46D680): a command that is not owned is the one of another queue
+			if (ex && (!_sharesCommands || ex->_freeWithQueue)) {
+				ex->dropSpecial();
+				delete ex;
+			}
+		} else if (ex && (g_ngi->_gameVersion >= 201501 || (ex->_excFlags & 2))) {
 			delete ex;
+		}
 	}
 
 	if (_field_14)
@@ -630,7 +665,8 @@ MessageQueue::~MessageQueue() {
 	if (_scene && g_ngi->_gameVersion >= 201501)
 		_scene->forgetQueue(this);
 
-	finish();
+	if (!g_ngi->usesEngine1997())
+		finish();
 }
 
 bool MessageQueue::load(MfcArchive &file) {
@@ -640,13 +676,23 @@ bool MessageQueue::load(MfcArchive &file) {
 
 	int count = file.readUint16LE();
 
-	assert(g_ngi->_gameProjectVersion >= 12);
-
-	_title = file.readPascalString();
+	if (g_ngi->_gameProjectVersion >= 12)
+		_title = file.readPascalString();
 
 	for (int i = 0; i < count; i++) {
-		Command *tmp = file.readClass<Command>();
-		tmp->_excFlags |= 2;
+		Command *tmp;
+
+		// MessageQueue_load (40A4A0, 199705): the commands follow each other without a class tag
+		if (g_ngi->_gameProjectVersion >= 12) {
+			tmp = file.readClass<Command>();
+		} else {
+			tmp = new Command();
+			tmp->load(file);
+		}
+
+		// the commands of the file are not owned alone: a copy of the queue shares them
+		if (!g_ngi->usesEngine1997())
+			tmp->_excFlags |= 2;
 		_commands.push_back(tmp);
 	}
 
@@ -668,7 +714,7 @@ void MessageQueue::stop(bool silent) {
 			if (isNeedSave() && !silent)
 				g_ngi->onStopQueue();
 			_curIndex = -1;
-			debugC(2, kDebugInfo, "INFO t %u queue %d (%s) stops after the command %d", g_system->getMillis(), _listId, _title.c_str(), index);
+			debugC(2, kDebugInfo, "INFO t %u queue %d (%s) stops after the command %d", g_system->getMillis(), _listId, transCyrillic(_title), index);
 			if (_deleteAfter && _scene)
 				_scene->deleteObjAfter(this);
 		}
@@ -744,6 +790,14 @@ bool MessageQueue::run(AniObject *ani) {
 }
 
 void MessageQueue::update() {
+	if (g_ngi->usesEngine1997()) {
+		update1997();
+		return;
+	}
+	if (g_ngi->usesEngine2000()) {
+		update2000();
+		return;
+	}
 	if (g_ngi->_gameVersion >= 201501) {
 		// the Android queues poll their commands (update(elapsed)); this is the Windows event
 		return;
@@ -760,18 +814,7 @@ void MessageQueue::update() {
 }
 
 void MessageQueue::messageQueueCallback1(int par) {
-	if (g_ngi->_isSaveAllowed && par == 16) {
-		if (g_ngi->_globalMessageQueueList->size() && (*g_ngi->_globalMessageQueueList)[0] != 0) {
-			for (uint i = 0; i < g_ngi->_globalMessageQueueList->size(); i++) {
-				if ((*g_ngi->_globalMessageQueueList)[i]->_objectFlags & 1)
-					if ((*g_ngi->_globalMessageQueueList)[i] != this && !(*g_ngi->_globalMessageQueueList)[i]->_isFinished)
-						return;
-			}
-		}
-
-		if (g_ngi->_currentScene)
-			g_ngi->_gameLoader->writeSavegame(g_ngi->_currentScene, "savetmp.sav", "");
-	}
+	g_ngi->_game->messageQueueCallback1(this, par);
 }
 
 void MessageQueue::addCommandToFront(Command *ex) {
@@ -848,6 +891,14 @@ void MessageQueue::mergeQueue(MessageQueue *mq) {
 }
 
 void MessageQueue::next() {
+	if (g_ngi->usesEngine1997()) {
+		next1997();
+		return;
+	}
+	if (g_ngi->usesEngine2000()) {
+		next2000();
+		return;
+	}
 	if (g_ngi->_gameVersion >= 201501) {
 		nextCommand();
 		return;
@@ -856,13 +907,15 @@ void MessageQueue::next() {
 		if (!(_objectFlags & 4) && (_objectFlags & 1)) {
 			messageQueueCallback1(16);
 		}
+		if (g_ngi->usesEngine2005())
+			wrapDialogRun();
 		Command *ex = _commands.front();
 
 		_commands.pop_front();
 
 		_counter++;
 		ex->_parId = _listId;
-		ex->_excFlags |= (ex->_wait == 0 ? 1 : 0) | (ex->_field_3C != 0 ? 2 : 0);
+		ex->_excFlags |= (ex->_wait == 0 ? 1 : 0) | (ex->_freeWithQueue != 0 ? 2 : 0);
 
 		_objectFlags |= 4;
 		ex->sendMessage();
@@ -870,6 +923,129 @@ void MessageQueue::next() {
 		_isFinished = 1;
 		finish();
 	}
+}
+
+// MessageQueue_next (40A990): the first command runs now, the game executes it
+void MessageQueue::next1997() {
+	if (_commands.empty())
+		return;
+
+	Command *cmd = _commands.front();
+	// the queue can be collected while the command runs
+	const bool shares = _sharesCommands;
+
+	_commands.pop_front();
+	_counter++;
+	g_ngi->_game->executeQueueCommand(this, cmd);
+
+	if (!shares || (cmd->_excFlags & 2))
+		delete cmd;
+}
+
+// MessageQueue_update (40A8D0): the next command runs, or the queue ends and its parent goes on
+void MessageQueue::update1997() {
+	MessageQueue *queue = this;
+
+	for (;;) {
+		if (queue->_counter > 0)
+			queue->_counter--;
+
+		if (!queue->_commands.empty())
+			break;
+
+		if (queue->_counter)
+			return;
+
+		queue->_isFinished = 1;
+
+		if (!queue->_parId)
+			return;
+
+		MessageQueue *parent = g_ngi->_globalMessageQueueList->getMessageQueueById(queue->_parId);
+
+		// the original reads the parent without a test
+		if (!parent)
+			return;
+
+		if (queue->_flag1) {
+			parent->_counter--;
+
+			if (parent->_counter || !parent->_commands.empty())
+				return;
+		}
+
+		queue = parent;
+	}
+
+	queue->next1997();
+}
+
+// MessageQueue_next (46DAE0): the first command runs now, or the queue is finished
+void MessageQueue::next2000() {
+	if (!_commands.empty()) {
+		Command *cmd = _commands.front();
+		// the queue can be collected while the command runs
+		const bool shares = _sharesCommands;
+
+		_commands.pop_front();
+		_counter++;
+		g_ngi->_game->executeQueueCommand(this, cmd);
+
+		if (!shares || cmd->_freeWithQueue == 1) {
+			cmd->dropSpecial();
+			delete cmd;
+		}
+		return;
+	}
+
+	if (_counter > 0)
+		return;
+
+	_isFinished = 1;
+	finish();
+}
+
+// MessageQueue_update (46D940): the next command runs, or the queue ends and its parent goes on
+void MessageQueue::update2000() {
+	MessageQueue *queue = this;
+	GlobalMessageQueueList *list = g_ngi->_globalMessageQueueList.get();
+
+	for (;;) {
+		if (queue->_counter > 0)
+			queue->_counter--;
+
+		if (!queue->_commands.empty())
+			break;
+
+		if (queue->_counter)
+			return;
+
+		queue->_isFinished = 1;
+
+		if (!queue->_parId)
+			return;
+
+		MessageQueue *parent = list->getMessageQueueById(queue->_parId);
+
+		queue->_parId = 0;
+
+		if (!parent)
+			return;
+
+		if (queue->_flag1) {
+			parent->_counter--;
+
+			if (parent->_counter || !parent->_commands.empty())
+				return;
+		} else if (list->_deleteParent) {
+			delete parent;
+			return;
+		}
+
+		queue = parent;
+	}
+
+	queue->next2000();
 }
 
 // CMessageQueue::Next (10F690)
@@ -917,7 +1093,7 @@ void MessageQueue::run(int interruptState) {
 	if (isNeedSave())
 		g_ngi->onStartQueue(_id, _scene->_sceneId);
 	_curIndex = -1;
-	debugC(2, kDebugInfo, "INFO t %u queue %d (%s) runs in scene %d, interrupt state %d, %d commands", g_system->getMillis(), _listId, _title.c_str(), _scene ? _scene->_sceneId : 0, _interruptState,
+	debugC(2, kDebugInfo, "INFO t %u queue %d (%s) runs in scene %d, interrupt state %d, %d commands", g_system->getMillis(), _listId, transCyrillic(_title), _scene ? _scene->_sceneId : 0, _interruptState,
 		(int)getCount());
 	nextCommand();
 }
@@ -1775,7 +1951,11 @@ void MessageQueue::finish() {
 		return;
 
 	if (!_flag1) {
-		mq->update();
+		// MessageQueue_next (46DAE0): the parent goes at once when the list deletes parents
+		if (g_ngi->usesEngine2000() && g_ngi->_globalMessageQueueList->_deleteParent)
+			delete mq;
+		else
+			mq->update();
 		return;
 	}
 
@@ -1888,7 +2068,27 @@ void GlobalMessageQueueList::removeQueueById(int id) {
 		}
 }
 
+// GlobalMessageQueueList_deleteAllById (403F60)
+void GlobalMessageQueueList::deleteAllById(int dataId) {
+	for (uint i = 0; i < size();) {
+		MessageQueue *queue = _storage[i];
+
+		if (static_cast<uint16>(queue->_id) != dataId) {
+			i++;
+			continue;
+		}
+
+		exCommandList_removeByParId(queue->_listId);
+		remove_at(i);
+		delete queue;
+	}
+}
+
 void GlobalMessageQueueList::disableQueueById(int id) {
+	// GlobalMessageQueueList_compact (40AC50): the 1997 list never clears the parent ids
+	if (g_ngi->usesEngine1997())
+		return;
+
 	for (Common::Array<MessageQueue *>::iterator s = begin(); s != end(); ++s) {
 		if ((*s)->_parId == id)
 			(*s)->_parId = 0;
@@ -1957,6 +2157,52 @@ void clearGlobalMessageQueueList1() {
 	g_ngi->_globalMessageQueueList->clear();
 }
 
+// exCommandList_removeByParId (4328E0)
+int exCommandList_removeByParId(int parId) {
+	int count = 0;
+
+	for (Common::List<Command *>::iterator it = g_ngi->_exCommandList.begin(); it != g_ngi->_exCommandList.end();) {
+		Command *ex = *it;
+
+		if (ex->_parId != parId) {
+			++it;
+			continue;
+		}
+
+		it = g_ngi->_exCommandList.erase(it);
+
+		if (ex->_excFlags & 2)
+			delete ex;
+
+		count++;
+	}
+
+	return count;
+}
+
+// exCommandList_removeByCmdAndNum (432940)
+int exCommandList_removeByCmdAndNum(int cmd, int messageNum) {
+	int count = 0;
+
+	for (Common::List<Command *>::iterator it = g_ngi->_exCommandList.begin(); it != g_ngi->_exCommandList.end();) {
+		Command *ex = *it;
+
+		if (ex->_cmd != cmd || ex->_messageNum != messageNum) {
+			++it;
+			continue;
+		}
+
+		it = g_ngi->_exCommandList.erase(it);
+
+		if (ex->_excFlags & 2)
+			delete ex;
+
+		count++;
+	}
+
+	return count;
+}
+
 void clearMessages() {
 	while (g_ngi->_exCommandList.size()) {
 		Command *ex = g_ngi->_exCommandList.front();
@@ -1984,9 +2230,15 @@ bool removeMessageHandler(int16 id, int pos) {
 		}
 
 		if (pos == -1 || curPos == pos) {
-			prevItem->nextItem = curItem->nextItem;
+			if (prevItem) {
+				prevItem->nextItem = curItem->nextItem;
+				updateMessageHandlerIndex(prevItem->nextItem, -1);
+			} else {
+				// removeMessageHandler (41E800): the head leaves
+				g_ngi->_messageHandlers = curItem->nextItem;
+			}
+
 			delete curItem;
-			updateMessageHandlerIndex(prevItem->nextItem, -1);
 
 			return true;
 		}
@@ -2006,8 +2258,13 @@ void addMessageHandler(int (*callback)(Command *), int16 id) {
 
 	MessageHandler *curItem = g_ngi->_messageHandlers;
 
-	if (!curItem)
+	if (!curItem) {
+		// addMessageHandler (41E780): an empty list gets the head (no loader fills it)
+		if (g_ngi->usesEngine2006())
+			addMessageHandlerByIndex(callback, 0, id);
+
 		return;
+	}
 
 	int index = 0;
 	for (MessageHandler *i = g_ngi->_messageHandlers->nextItem; i; i = i->nextItem) {

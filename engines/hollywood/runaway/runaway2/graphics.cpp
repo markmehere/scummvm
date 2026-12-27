@@ -20,14 +20,15 @@
  */
 
 #include "common/endian.h"
+#include "common/file.h"
+#include "common/random.h"
 #include "common/util.h"
 #include "hollywood/runaway/runaway1/font.h"
 #include "hollywood/runaway/runaway1/graphics.h"
-#include "hollywood/runaway/runaway2/graphics.h"
 
 namespace Hollywood {
 
-bool RunawayFont::loadTurtleDemo(Common::Array<byte> pixels, const Common::Array<byte> &metrics) {
+bool RunawayFont::loadTurtleDemo(Common::Array<byte> pixels, const Common::Array<byte> &metrics, Common::CodePage codePage) {
 	static const byte glyphs[] = {
 		190, 190, 190, 190, 190, 190, 190, 190, 190, 190, 190, 190, 190, 190, 190, 190,
 		190, 190, 92, 190, 190, 190, 190, 190, 190, 190, 190, 190, 190, 190, 190, 190,
@@ -49,11 +50,21 @@ bool RunawayFont::loadTurtleDemo(Common::Array<byte> pixels, const Common::Array
 	if (metrics.size() != 191 * 7 || !load(Common::move(pixels), metrics, 4, Common::EN_ANY, 30))
 		return false;
 	memcpy(_glyphMap, glyphs, sizeof(_glyphMap));
+	if (codePage == Common::kWindows1250) {
+		// Double acute vowels in both Hungarian fonts.
+		_glyphMap[0xf5] = 160; // ő
+		_glyphMap[0xd5] = 161; // Ő
+		_glyphMap[0xfb] = 162; // ű
+		_glyphMap[0xdb] = 163; // Ű
+		_glyphMap[0x84] = 92;
+		_glyphMap[0x94] = 81;
+		_glyphMap['*'] = 117; // Use the middle dot for censored text.
+	}
 	_windowsGlyphs = true;
 	byte high[128];
 	for (uint i = 0; i < ARRAYSIZE(high); ++i)
 		high[i] = 128 + i;
-	_characters = Common::U32String((const char *)high, ARRAYSIZE(high), Common::kWindows1252);
+	_characters = Common::U32String((const char *)high, ARRAYSIZE(high), codePage);
 	return true;
 }
 
@@ -61,6 +72,7 @@ static uint turtleSpriteChunkCount(uint set) {
 	switch (set) {
 	case 1: return 203;
 	case 2: return 406;
+	case 3: return 404;
 	case 4: case 5: return 202;
 	default: return 0;
 	}
@@ -106,11 +118,20 @@ bool RunawayActor::loadTurtle(uint set, uint base) {
 	return setFrame(1, 0);
 }
 
+static const byte kActionFrames[] = {41, 19, 36, 11, 12, 12, 17};
+
+static uint turtleActionLength(uint set, uint action) {
+	if (action == 1 && set >= 3)
+		return 39;
+	if (action == 3 && set >= 3)
+		return 38;
+	return kActionFrames[action - 1];
+}
+
 bool RunawayActor::loadTurtleAction(byte facing, uint action, Common::Array<byte> &descriptors, Common::Array<byte> &bank) {
 	// Each of six directions has seven action banks after the head sprites.
 	static const byte directions[] = {0, 1, 0, 2, 3, 4, 0, 5};
-	static const byte frames[] = {41, 19, 36, 11, 12, 12, 17};
-	if (!_wideIndices || facing >= ARRAYSIZE(directions) || !action || action > ARRAYSIZE(frames))
+	if (!_wideIndices || facing >= ARRAYSIZE(directions) || !action || action > ARRAYSIZE(kActionFrames))
 		return false;
 	const uint chunk = _loadedModel + 17 + 2 * (directions[facing] * 7 + action - 1);
 	Common::File file;
@@ -119,152 +140,40 @@ bool RunawayActor::loadTurtleAction(byte facing, uint action, Common::Array<byte
 			!readRunawayIndexedChunk(file, 4, count, chunk, descriptors) || descriptors.size() != 100 * 32 ||
 			!readRunawayIndexedChunk(file, 4, count, chunk + 1, bank))
 		return false;
-	descriptors.resize(frames[action - 1] * 32);
+	descriptors.resize(turtleActionLength(_turtleSet, action) * 32);
 	return true;
+}
+
+void RunawayActor::buildTurtleActionFrames(uint action, uint trim, Common::RandomSource &random, Common::Array<byte> &frames) const {
+	// SP2 contains two extra scratch frames that the game never plays.
+	const uint length = action == 1 && _turtleSet == 2 ? 39 : turtleActionLength(_turtleSet, action);
+	assert(trim < length);
+	const uint count = length - trim;
+	frames.clear();
+	if (action == 3) {
+		// Thinking holds the pose before the blink cel. SP2 skips the hold.
+		const uint blink = _turtleSet == 1 ? 20 : 22;
+		for (uint i = 0; i < blink; ++i)
+			frames.push_back(i);
+		const uint hold = _turtleSet == 2 ? 0 : (1 + random.getRandomNumber(9)) * 10;
+		for (uint i = 0; i < hold; ++i) {
+			if (i && frames.back() != blink && !random.getRandomNumber(24)) {
+				for (uint j = 0; j < 3; ++j)
+					frames.push_back(blink);
+			} else {
+				frames.push_back(blink - 1);
+			}
+		}
+		for (uint i = count - 15; i < count; ++i)
+			frames.push_back(i);
+		return;
+	}
+	for (uint i = 0; i < count; ++i)
+		frames.push_back(i);
 }
 
 bool RunawayActor::loadTurtleReach(byte facing, uint action) {
 	return loadTurtleAction(facing, action, _actionDescriptors, _actionBank);
 }
 
-namespace Runaway2 {
-
-bool RoomGraphic::load(ChunkArchive &archive, uint chunk, Format format) {
-	_format = format;
-	Common::Array<byte> descriptors;
-	if (format == kAnimation) {
-		if (!archive.readVariableChunk(chunk, descriptors) || descriptors.size() < 2 ||
-				!archive.readVariableChunk(chunk + 1, _data))
-			return false;
-		return loadAnimation(descriptors, Common::move(_data));
-	} else if (format == kPackedAnimation) {
-		return archive.readVariableChunk(chunk, descriptors) && loadPackedAnimation(Common::move(descriptors));
-	} else {
-		if (!archive.readVariableChunk(chunk, _data) || _data.size() < 2)
-			return false;
-		_offsets.resize(1);
-		_runs.resize(1);
-		_offsets[0] = 2;
-		_runs[0] = READ_LE_UINT16(_data.data());
-	}
-	return validate();
-}
-
-bool RoomGraphic::loadInterface(Common::File &file, uint chunk) {
-	Common::Array<byte> descriptors, pixels;
-	return readRunawayIndexedChunk(file, 24, 312, chunk, descriptors) &&
-		readRunawayIndexedChunk(file, 24, 312, chunk + 1, pixels) && loadAnimation(descriptors, Common::move(pixels));
-}
-
-bool RoomGraphic::loadAnimation(const Common::Array<byte> &descriptors, Common::Array<byte> pixels) {
-	_format = kAnimation;
-	_data = Common::move(pixels);
-	if (descriptors.size() < 2)
-		return false;
-	const uint frames = READ_LE_UINT16(descriptors.data());
-	if (!frames || descriptors.size() != 2 + 14 * frames)
-		return false;
-	return readFrames(descriptors.data() + 2, frames, 0);
-}
-
-bool RoomGraphic::loadPackedAnimation(Common::Array<byte> data) {
-	if (data.size() < 2)
-		return false;
-	const uint frames = READ_LE_UINT16(data.data());
-	const uint start = 2 + 14 * frames;
-	if (!frames || start > data.size())
-		return false;
-	_format = kAnimation;
-	_data = Common::move(data);
-	return readFrames(_data.data() + 2, frames, start);
-}
-
-bool RoomGraphic::readFrames(const byte *descriptors, uint frames, uint start) {
-	_offsets.resize(frames);
-	_runs.resize(frames);
-	for (uint i = 0; i < frames; ++i) {
-		const byte *entry = descriptors + 14 * i;
-		const uint32 offset = READ_LE_UINT32(entry);
-		if (offset > _data.size() - start)
-			return false;
-		_offsets[i] = start + offset;
-		_runs[i] = READ_LE_UINT16(entry + 12);
-	}
-	return validate();
-}
-
-bool RoomGraphic::validate() const {
-	for (uint i = 0; i < _offsets.size(); ++i) {
-		uint at = _offsets[i];
-		const uint end = i + 1 < _offsets.size() ? _offsets[i + 1] : _data.size();
-		if (at > end || end > _data.size())
-			return false;
-		for (uint j = 0; j < _runs[i]; ++j) {
-			const uint header = _format == kAnimation ? 6 : 7;
-			if (end - at < header)
-				return false;
-			const byte *span = &_data[at];
-			const uint count = _format == kAnimation ? span[5] : READ_LE_UINT16(span + 5);
-			const uint size = count * ((_format == kMask ? 0 : 2) + span[4]);
-			at += header;
-			if (span[4] > 1 || size > end - at)
-				return false;
-			at += size;
-		}
-		if (at != end)
-			return false;
-	}
-	return true;
-}
-
-Common::Rect RoomGraphic::bounds(uint frame) const {
-	assert(_format == kAnimation && frame < frameCount());
-	Common::Rect rect;
-	uint at = _offsets[frame];
-	for (uint i = 0; i < _runs[frame]; ++i) {
-		const byte *span = &_data[at];
-		const int x = READ_LE_UINT16(span), y = READ_LE_UINT16(span + 2);
-		const Common::Rect run(x, y, x + span[5], y + 1);
-		if (i == 0)
-			rect = run;
-		else
-			rect.extend(run);
-		at += 6 + span[5] * (2 + span[4]);
-	}
-	return rect;
-}
-
-void RoomGraphic::draw(Graphics::ManagedSurface &surface, Common::Point origin, uint frame, const Graphics::ManagedSurface *background) const {
-	if (frame >= frameCount() || (_format == kMask && !background))
-		return;
-	uint at = _offsets[frame];
-	for (uint j = 0; j < _runs[frame]; ++j) {
-		const byte *span = &_data[at];
-		const int roomX = READ_LE_UINT16(span), roomY = READ_LE_UINT16(span + 2);
-		const int x = origin.x + roomX, y = origin.y + roomY;
-		const bool alpha = span[4] != 0;
-		const int count = _format == kAnimation ? span[5] : READ_LE_UINT16(span + 5);
-		const int stride = (_format == kMask ? 0 : 2) + (alpha ? 1 : 0);
-		at += _format == kAnimation ? 6 : 7;
-		const byte *pixels = _data.data() + at;
-		at += count * stride;
-		const int first = MAX(0, -x), last = MIN<int>(count, surface.w - x);
-		if (y < 0 || y >= surface.h || first >= last)
-			continue;
-		const uint16 *src = nullptr;
-		if (_format == kMask) {
-			// A foreground mask restores room pixels over the moving actors.
-			if (roomY >= background->h || roomX + last > background->w)
-				continue;
-			src = (const uint16 *)background->getBasePtr(roomX, roomY);
-		}
-		uint16 *out = (uint16 *)surface.getBasePtr(x + first, y);
-		for (int k = first; k < last; ++k, ++out) {
-			const uint16 color = src ? src[k] : READ_LE_UINT16(pixels + k * stride);
-			*out = alpha ? blendRunaway565(color, *out, pixels[k * stride + stride - 1]) : color;
-		}
-	}
-}
-
-} // End of namespace Runaway2
 } // End of namespace Hollywood

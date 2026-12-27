@@ -39,31 +39,32 @@
 #include "ngi/dialogcontroller.h"
 #include "ngi/movieplayer.h"
 #include "ngi/scenecontroller.h"
-#include "ngi/fullpipe/lift.h"
-#include "ngi/fullpipe/mobile/arcadeinterface.h"
-#include "ngi/fullpipe/mobile/fpcontroller.h"
-#include "ngi/fullpipe/mobile/inventorycontroller.h"
-#include "ngi/fullpipe/mobile/map.h"
-#include "ngi/fullpipe/mobile/catalog.h"
-#include "ngi/fullpipe/mobile/chaptermanager.h"
-#include "ngi/fullpipe/mobile/statemanager.h"
-#include "ngi/fullpipe/mobile/notebook.h"
-#include "ngi/fullpipe/mobile/taskmanager.h"
-#include "ngi/fullpipe/mobile/exitmanager.h"
-#include "ngi/fullpipe/mobile/settings.h"
-#include "ngi/fullpipe/mobile/splashscreen.h"
-#include "ngi/fullpipe/mobile/waitscreen.h"
+#include "ngi/adv/fullpipe/lift.h"
+#include "ngi/ngi32.h"
+#include "ngi/adv/fullpipe/mobile/arcadeinterface.h"
+#include "ngi/adv/fullpipe/mobile/fpcontroller.h"
+#include "ngi/adv/fullpipe/mobile/inventorycontroller.h"
+#include "ngi/adv/fullpipe/mobile/map.h"
+#include "ngi/adv/fullpipe/mobile/catalog.h"
+#include "ngi/adv/fullpipe/mobile/chaptermanager.h"
+#include "ngi/adv/fullpipe/mobile/statemanager.h"
+#include "ngi/adv/fullpipe/mobile/notebook.h"
+#include "ngi/adv/fullpipe/mobile/taskmanager.h"
+#include "ngi/adv/fullpipe/mobile/exitmanager.h"
+#include "ngi/adv/fullpipe/mobile/settings.h"
+#include "ngi/adv/fullpipe/mobile/splashscreen.h"
+#include "ngi/adv/fullpipe/mobile/waitscreen.h"
 #include "ngi/preloadmanager.h"
-#include "ngi/fullpipe/mobile/achievements.h"
-#include "ngi/fullpipe/mobile/objhelper.h"
-#include "ngi/fullpipe/mobile/tutorialmanager.h"
-#include "ngi/fullpipe/mobile/hintmanager.h"
-#include "ngi/fullpipe/mobile/help.h"
-#include "ngi/fullpipe/mobile/noactionlogger.h"
+#include "ngi/adv/fullpipe/mobile/achievements.h"
+#include "ngi/adv/fullpipe/mobile/objhelper.h"
+#include "ngi/adv/fullpipe/mobile/tutorialmanager.h"
+#include "ngi/adv/fullpipe/mobile/hintmanager.h"
+#include "ngi/adv/fullpipe/mobile/help.h"
+#include "ngi/adv/fullpipe/mobile/noactionlogger.h"
 #include "ngi/debugger/frametimes.h"
 #include "ngi/debugger/testmode.h"
 #include "ngi/debugger/debugtools.h"
-#include "ngi/fullpipe/mobile/tremble.h"
+#include "ngi/adv/fullpipe/mobile/tremble.h"
 #include "ngi/detection.h"
 #include "ngi/gameloader.h"
 #include "ngi/gfx.h"
@@ -74,14 +75,14 @@
 #include "ngi/input.h"
 #include "ngi/motion.h"
 #include "ngi/statics.h"
-#include "ngi/fullpipe/scenes.h"
-#include "ngi/fullpipe/floaters.h"
+#include "ngi/adv/fullpipe/scenes.h"
+#include "ngi/adv/fullpipe/floaters.h"
 #include "ngi/console.h"
-#include "ngi/fullpipe/constants.h"
+#include "ngi/adv/fullpipe/constants.h"
 namespace NGI {
 
 NGIEngine *g_ngi = nullptr;
-Vars *g_vars = nullptr;
+Fullpipe::Vars *g_vars = nullptr;
 
 NGIEngine::NGIEngine(OSystem *syst, const NGIGameDescription *gameDesc) :
 	Engine(syst),
@@ -116,6 +117,7 @@ NGIEngine::NGIEngine(OSystem *syst, const NGIGameDescription *gameDesc) :
 	_lastButtonUpTicks = 0;
 
 	_currArchive = nullptr;
+	_loadOwnerId = 0;
 
 	_soundEnabled = true;
 	_flgSoundList = true;
@@ -209,7 +211,27 @@ NGIEngine::NGIEngine(OSystem *syst, const NGIGameDescription *gameDesc) :
 	_isSaveAllowed = true;
 
 	g_ngi = this;
-	g_vars = new Vars;
+	g_vars = new Fullpipe::Vars;
+
+	_game.reset(createGameModule(this));
+}
+
+int defaultUpdateCursor() {
+	g_ngi->updateCursorCommon();
+
+	return g_ngi->_cursorId;
+}
+
+bool NGIEngine::doSetScene(const Entrance &entrance) {
+	return _game->doSetScene(entrance);
+}
+
+bool NGIEngine::canLoadGameStateCurrently(Common::U32String *) {
+	return _game->canLoadGameState();
+}
+
+bool NGIEngine::canSaveGameStateCurrently(Common::U32String *) {
+	return _game->canSaveGameState();
 }
 
 NGIEngine::~NGIEngine() {
@@ -218,9 +240,9 @@ NGIEngine::~NGIEngine() {
 	g_vars = nullptr;
 }
 
-Settings &NGIEngine::settings() {
+Fullpipe::Settings &NGIEngine::settings() {
 	if (!_settings)
-		_settings.reset(new Settings());
+		_settings.reset(new Fullpipe::Settings());
 	return *_settings;
 }
 
@@ -237,46 +259,7 @@ PhysRegistrator &NGIEngine::physRegistrator() {
 }
 
 void NGIEngine::restartGame() {
-	_floaters->deleteAllFlies();
-	if (_tremble)
-		_tremble->onHide();
-
-	clearGlobalMessageQueueList();
-	clearMessages();
-
-	initObjectStates();
-
-	if (_scene2) {
-		_scene2->getAniMan();
-		_scene2 = nullptr;
-	}
-
-	if (_currentScene) {
-		_gameLoader->unloadScene(_currentScene->_sceneId);
-
-		_currentScene = nullptr;
-	}
-
-	_gameLoader->restoreDefPicAniInfos();
-
-	if (usesXMLProject()) {
-		_inventory->removeAllItems();
-		_inventory->addItem("ANI_INV_MAP", 1);
-	} else {
-		getGameLoaderInventory()->removeAllItems();
-		getGameLoaderInventory()->addItem(ANI_INV_MAP, 1);
-		getGameLoaderInventory()->recalcItemPos();
-	}
-
-	initMap();
-
-	if (_flgPlayIntro) {
-		_gameLoader->loadScene(SC_INTRO1);
-		_gameLoader->setScene(SC_INTRO1, TrubaUp);
-	} else {
-		_gameLoader->loadScene(SC_1);
-		_gameLoader->setScene(SC_1, TrubaLeft);
-	}
+	_game->restartGame();
 }
 
 bool NGIEngine::shouldQuit() {
@@ -294,26 +277,17 @@ void NGIEngine::endTutorialsAfterLoad() {
 	if (!_tutorialManager || !_inventory)
 		return;
 	_tutorialManager->deactivate(false);
-	static_cast<InventoryController *>(_inventory->_controller.get())->setHelperVisible(false);
+	static_cast<Fullpipe::InventoryController *>(_inventory->_controller.get())->setHelperVisible(false);
 	if (GuiElement *skip = _inventory->_guiManager->getElement("BTN_SKIP"))
 		skip->hideAndDeactivate();
 }
 
 Common::Error NGIEngine::loadGameState(int slot) {
-	deleteModalObject();
-	dismissOverlaysForLoad();
-
-	if (!_gameLoader->readSavegame(getMetaEngine()->getSavegameFile(slot, _targetName.c_str()).c_str()))
-		return Common::kReadingFailed;
-	endTutorialsAfterLoad();
-	return Common::kNoError;
+	return _game->loadGameState(slot);
 }
 
 Common::Error NGIEngine::saveGameState(int slot, const Common::String &description, bool isAutosave) {
-	if (_gameLoader->writeSavegame(_currentScene, getMetaEngine()->getSavegameFile(slot, _targetName.c_str()).c_str(), description, isAutosave))
-		return Common::kNoError;
-	else
-		return Common::kWritingFailed;
+	return _game->saveGameState(slot, description, isAutosave);
 }
 
 Common::String NGIEngine::getSaveStateName(int slot) const {
@@ -321,14 +295,14 @@ Common::String NGIEngine::getSaveStateName(int slot) const {
 }
 
 Common::Error NGIEngine::initGame() {
-	_behaviorManager.reset(new BehaviorController);
+	_behaviorManager.reset(_game->createBehaviorController());
 
 	_sceneRect.left = 0;
 	_sceneRect.top = 0;
-	_sceneRect.right = 799;
-	_sceneRect.bottom = 599;
+	_sceneRect.right = gameWidth() - 1;
+	_sceneRect.bottom = gameHeight() - 1;
 
-	_floaters.reset(new FlyPack);
+	_floaters.reset(new Fullpipe::FlyPack);
 	_globalPalette = &_defaultPalette;
 
 	if (debugChannelSet(-1, kDebugXML))
@@ -341,16 +315,8 @@ Common::Error NGIEngine::initGame() {
 	if (ConfMan.hasKey("save_slot"))
 		scene = -1;
 
-	switch (getGameGID()) {
-	case GID_FULLPIPE:
-	case GID_MDREAM:
-		if (!loadGam(getGameFile(), scene))
-			return Common::kNoGameDataFoundError;
-		break;
-	default:
-		warning("Unknown GID");
-		return Common::kUnsupportedGameidError;
-	}
+	if (!_game->loadGameData(scene))
+		return Common::kNoGameDataFoundError;
 
 	if (ConfMan.hasKey("save_slot")) {
 		loadGameState(ConfMan.getInt("save_slot"));
@@ -360,12 +326,12 @@ Common::Error NGIEngine::initGame() {
 	loadAllScenes();
 #endif
 
-	_system->warpMouse(400 + _wideOfs, 300);
+	_system->warpMouse(gameWidth() / 2 + _wideOfs, gameHeight() / 2);
 	return Common::kNoError;
 }
 
 bool NGIEngine::handleGuiEvent(const Common::Event &rawEvent) {
-	// sub_E833C: a touch moves the mouse to its point first, the move selects a button
+	// onInputEvent (E833C): a touch moves the mouse to its point first, the move selects a button
 	if (rawEvent.type == Common::EVENT_LBUTTONDOWN && usesXMLProject()) {
 		Common::Event move(rawEvent);
 		move.type = Common::EVENT_MOUSEMOVE;
@@ -436,7 +402,7 @@ bool NGIEngine::handleSceneEvent(const Common::Event &event, GuiManager *manager
 	{
 		// CFPController::OnMouseLKeyDown/Up: the touch scrolls the scene or sends the hero to its end
 		const bool sceneTouch = usesXMLProject();
-		FPController &controller = sceneController(*_currentScene);
+		Fullpipe::FPController &controller = Fullpipe::sceneController(*_currentScene);
 		const float scrollX = _currentScene->_x;
 		const float scrollY = _currentScene->_y;
 		const float sceneX = event.mouse.x + scrollX;
@@ -513,14 +479,77 @@ void NGIEngine::initRender(int width, int height) {
 	_wideOfs = static_cast<int>(floorf(_render._offsetX + 0.5f));
 }
 
+void NGIEngine::presentRect(int x, int y, int width, int height) {
+	const Graphics::PixelFormat hostFormat = _system->getScreenFormat();
+
+	if (_backgroundSurface.format == hostFormat) {
+		_system->copyRectToScreen(_backgroundSurface.getBasePtr(x, y), _backgroundSurface.pitch, x, y, width, height);
+		return;
+	}
+
+	const Common::Rect area = Common::Rect(x, y, x + width, y + height).findIntersectingRect(_backgroundSurface.getBounds());
+
+	if (area.isEmpty())
+		return;
+
+	// vrtFlush565To888 (Ngi32 100031D0): the missing low bits stay 0
+	if (usesScreen16() && hostFormat.bytesPerPixel == 4 && hostFormat.rBits() == 8 && hostFormat.gBits() == 8 && hostFormat.bBits() == 8) {
+		Graphics::Surface converted;
+
+		converted.create(area.width(), area.height(), hostFormat);
+
+		for (int row = 0; row < area.height(); row++) {
+			const uint16 *src = reinterpret_cast<const uint16 *>(_backgroundSurface.getBasePtr(area.left, area.top + row));
+			uint32 *dest = reinterpret_cast<uint32 *>(converted.getBasePtr(0, row));
+
+			if (vrtGetFade() != 1.0f) {
+				// the gamma ramp of vrtFade (10006880)
+				for (int column = 0; column < area.width(); column++) {
+					const byte r = vrtGammaChannel((src[column] & 0xF800) >> 8);
+					const byte g = vrtGammaChannel((src[column] & 0x7E0) >> 3);
+					const byte b = vrtGammaChannel((src[column] & 0x1F) << 3);
+
+					dest[column] = hostFormat.RGBToColor(r, g, b);
+				}
+
+				continue;
+			}
+
+			for (int column = 0; column < area.width(); column++)
+				dest[column] = hostFormat.RGBToColor((src[column] & 0xF800) >> 8, (src[column] & 0x7E0) >> 3, (src[column] & 0x1F) << 3);
+		}
+
+		_system->copyRectToScreen(converted.getPixels(), converted.pitch, area.left, area.top, area.width(), area.height());
+		converted.free();
+
+		return;
+	}
+
+	if (_game->presentArea(area, hostFormat))
+		return;
+
+	Graphics::Surface part = _backgroundSurface.rawSurface().getSubArea(area);
+	Common::ScopedPtr<Graphics::Surface, Graphics::SurfaceDeleter> converted(part.convertTo(hostFormat));
+
+	_system->copyRectToScreen(converted->getPixels(), converted->pitch, area.left, area.top, area.width(), area.height());
+}
+
 // The 800x600 area stays in the middle, the margins show more scenery (up to 159 pixels beyond it)
 Common::Error NGIEngine::initScreen(int width, int height) {
 	initRender(width, height);
 	initGraphics(width + 2 * _wideOfs, height, nullptr);
-	const Graphics::PixelFormat format = _system->getScreenFormat();
+	Graphics::PixelFormat format = _system->getScreenFormat();
 	if (format.isCLUT8())
 		return Common::kUnsupportedColorMode;
+	// the virtual screen of Ngi32 is 32 bit (popovich) or 16 bit (pilot7) whatever the host has
+	format = _game->screenFormat(format);
+	// ngiTuneDirectDraw 0x100D of pilot7 (Ngi32 10001A80): 16 bit virtual screen, 800x600
+	if (usesScreen16()) {
+		format = Graphics::PixelFormat(2, 5, 6, 5, 0, 11, 5, 0, 0);
+		vrtBind16(width, height);
+	}
 	_backgroundSurface.create(width + 2 * _wideOfs, height, format);
+	_game->screenCreated();
 	if (_gameVersion >= 202104 && usesXMLProject()) {
 		// the texture sizes of the project are needed (CRender::Init is part of CGame::Create)
 		if (!_gameProject && _gameLoader)
@@ -591,14 +620,16 @@ Common::Error NGIEngine::run() {
 	_globalMessageQueueList.reset(new GlobalMessageQueueList);
 	_aniHandler.reset(new AniHandler);
 	const bool timedUpdates = _gameVersion >= 201501;
-	int width = 800, height = 600;
+	const Common::Point size = _game->screenSize();
+	int width = size.x;
+	int height = size.y;
 	Common::Error result = Common::kNoError;
 	bool splash = false;
 	if (usesXMLProject()) {
 		if (getGameGID() != GID_FULLPIPE)
 			return Common::kUnsupportedGameidError;
-		_gameLoader.reset(new GameLoader());
-		_floaters.reset(new FlyPack);
+		_gameLoader.reset(_game->createGameLoader());
+		_floaters.reset(new Fullpipe::FlyPack);
 		// the wide screen margin is needed while the data loads (CInventory::Init, GUI elements)
 		initRender(width, height);
 		splash = splashWanted();
@@ -612,7 +643,7 @@ Common::Error NGIEngine::run() {
 			_gameProject = _gameLoader->_gameProject.get();
 			setupXmlKeymaps();
 			_gameRunning = true; // CGame::Run (FC19E)
-			result = runSplash();
+			result = Fullpipe::runSplash();
 			if (result.getCode() != Common::kNoError)
 				return result;
 		} else {
@@ -657,7 +688,7 @@ Common::Error NGIEngine::run() {
 		_currentScene->render();
 		if (DebugMan.isDebugChannelEnabled(kDebugBounds))
 			_currentScene->renderDebug();
-		_system->copyRectToScreen(_backgroundSurface.getPixels(), _backgroundSurface.pitch, 0, 0, _backgroundSurface.w, height);
+		presentRect(0, 0, _backgroundSurface.w, height);
 		_system->updateScreen();
 		debugC(1, kDebugDrawing, "Presented first Full Pipe frame for scene %d", _currentScene->_sceneId);
 		// the launcher (or -x) loads a save when the game stands: the main screen is shown first
@@ -696,6 +727,8 @@ Common::Error NGIEngine::run() {
 		const uint32 passStart = _system->getMillis();
 		debugC(1, kDebugClock, "CLOCK t %u", passStart);
 #ifdef USE_IMGUI
+		DT::updateSelfTest();
+
 		// For performance reasons, disable the renderer callback if the ImGui debug flag isn't set
 		if (debugChannelSet(-1, kDebugImGui) != drawImGui) {
 			drawImGui = !drawImGui;
@@ -709,10 +742,12 @@ Common::Error NGIEngine::run() {
 			break;
 		const uint32 now = _system->getMillis();
 		const uint32 elapsed = now - lastUpdate;
-		if (deterministic || timedUpdates || elapsed >= 33 || !_normalSpeed) {
+		// the game tests its clock on every pass (Lostpilots::updateDue keeps the time of the frames)
+		const bool due = _game->updateDue(elapsed);
+		if (deterministic || timedUpdates || due || (!_game->hasOwnTiming() && !_normalSpeed)) {
 			lastUpdate = now;
 			// CGame::Update discounts long stalls on Android.
-			uint32 step = 42;
+			uint32 step = _game->frameMs();
 			if (timedUpdates && !deterministic)
 				step = elapsed > 350 ? 15 : elapsed;
 			// CGame::Update (FE5C4): the wait mode stops the time, "faster" is 83 ms (also while waiting);
@@ -751,13 +786,7 @@ Common::Error NGIEngine::run() {
 				break;
 		}
 		if (!timedUpdates && _needRestart) {
-			delete _modalObject;
-			freeGameLoader();
-			_currentScene = nullptr;
-			_updateTicks = 0;
-			_globalPalette = &_defaultPalette;
-
-			loadGam(getGameFile());
+			_game->restartFromLoop();
 			_needRestart = false;
 		}
 
@@ -769,7 +798,7 @@ Common::Error NGIEngine::run() {
 			if (wait > 0)
 				_system->delayMillis(static_cast<uint32>(ceil(wait)));
 		} else {
-			_system->delayMillis(testmode_updatesPerFrame() > 1 ? 1 : timedUpdates ? 10 : 5);
+			_system->delayMillis(_game->passDelay(_system->getMillis() - lastUpdate, testmode_updatesPerFrame() > 1, timedUpdates));
 		}
 		frameTimesMark(kFramePartSleep);
 	}
@@ -797,6 +826,7 @@ Common::Error NGIEngine::run() {
 		_soundManager.stopAll();
 		_gameLoader.reset();
 	} else {
+		_game->storeSettings();
 		delete _modalObject;
 		freeGameLoader();
 		cleanup();
@@ -806,159 +836,12 @@ Common::Error NGIEngine::run() {
 }
 
 bool NGIEngine::updateEvents() {
-	Common::Event event;
-	Common::EventManager *eventMan = _system->getEventManager();
-	Command *ex;
-	bool redraw = false;
-
-	while (eventMan->pollEvent(event)) {
-		// the quit and the return to the launcher save the game when the autosave is on (period not 0)
-		if (event.type == Common::EVENT_QUIT || event.type == Common::EVENT_RETURN_TO_LAUNCHER)
-			autosaveOnQuit();
-		// the game works in the coordinates of its 800x600 area, not of the widescreen
-		event.mouse.x -= _wideOfs;
-		if (_gameVersion >= 201501) {
-			redraw |= handleGuiEvent(event);
-			continue;
-		}
-		switch (event.type) {
-		case Common::EVENT_CUSTOM_ENGINE_ACTION_START:
-			if (_inputArFlag)
-				break;
-
-			ex = new Command(0, kCmdMessage, kMsgKeyDown, 0, 0, 0, 1, 0, 0, 0);
-			ex->_param = event.customType;
-			ex->_excFlags |= 3;
-			ex->handle();
-			break;
-		case Common::EVENT_KEYDOWN:
-			_keyState = event.kbd.keycode;
-
-			// mainWindowProc (402F10): key down is ignored with the replay flag and for key repeats
-			if (_inputArFlag)
-				break;
-
-			switch (event.kbd.keycode) {
-			case Common::KEYCODE_SPACE:
-				if (_gamePaused) {
-					if (_modalObject) {
-						if (_modalObject->init(42)) {
-							_modalObject->update();
-						} else {
-							deleteModalObject();
-						}
-					} else {
-						_gameLoader->updateContent(42);
-					}
-					return redraw;
-				}
-
-				if (event.kbdRepeat)
-					break;
-
-				ex = new Command(0, kCmdMessage, kMsgKeyDown, 0, 0, 0, 1, 0, 0, 0);
-				ex->_param = 32;
-				ex->_excFlags |= 3;
-				ex->handle();
-				break;
-			case Common::KEYCODE_s:
-				if (_gamePaused) {
-					_gamePaused = 0;
-					_flgGameIsRunning = true;
-					return redraw;
-				}
-
-				if (event.kbdRepeat)
-					break;
-
-				ex = new Command(0, kCmdMessage, kMsgKeyDown, 0, 0, 0, 1, 0, 0, 0);
-				ex->_param = event.kbd.keycode;
-				ex->_excFlags |= 3;
-				ex->handle();
-				break;
-			case Common::KEYCODE_q:
-				return redraw;
-				break;
-			default:
-				if (event.kbdRepeat)
-					break;
-
-				ex = new Command(0, kCmdMessage, kMsgKeyDown, 0, 0, 0, 1, 0, 0, 0);
-				ex->_param = event.kbd.keycode;
-				ex->_excFlags |= 3;
-				ex->handle();
-				break;
-			}
-			break;
-		case Common::EVENT_KEYUP:
-			if (!_inputArFlag) {
-				ex = new Command(0, kCmdMessage, kMsgKeyUp, 0, 0, 0, 1, 0, 0, 0);
-				ex->_param = event.kbd.keycode;
-				ex->_excFlags |= 3;
-				ex->handle();
-			}
-			_keyState = Common::KEYCODE_INVALID;
-			break;
-		case Common::EVENT_MOUSEMOVE:
-			// --debugflags=noRandom: the pointer over the window does not count (top hover shows the map)
-			if (determinismActive())
-				break;
-			if (_recordEvents) {
-				ex = new Command(0, kCmdMessage, kMsgMouseMove, event.mouse.x, event.mouse.y, 0, 1, 0, 0, 0);
-				ex->_excFlags |= 3;
-				ex->handle();
-			}
-
-			_mouseScreenPos = event.mouse;
-			break;
-		case Common::EVENT_QUIT:
-			return redraw;
-		case Common::EVENT_RBUTTONDOWN:
-			if (!_inputArFlag && (_updateTicks - _lastInputTicks) >= 2) {
-				ex = new Command(0, kCmdMessage, kMsgRButtonDown, event.mouse.x, event.mouse.y, 0, 1, 0, 0, 0);
-				ex->_excFlags |= 3;
-				_lastInputTicks = _updateTicks;
-				ex->handle();
-			}
-			_mouseScreenPos = event.mouse;
-			break;
-		case Common::EVENT_LBUTTONDOWN:
-			if (!_inputArFlag && (_updateTicks - _lastInputTicks) >= 2) {
-				ex = new Command(0, kCmdMessage, kMsgLButtonDown, event.mouse.x, event.mouse.y, 0, 1, 0, 0, 0);
-
-				ex->_sceneClickX = _sceneRect.left + ex->_x;
-				ex->_sceneClickY = _sceneRect.top + ex->_y;
-				ex->_param = getGameLoaderInventory()->getSelectedItemId();
-				ex->_excFlags |= 3;
-				_lastInputTicks = _updateTicks;
-				ex->handle();
-			}
-			_mouseScreenPos = event.mouse;
-			break;
-		case Common::EVENT_LBUTTONUP:
-			if (!_inputArFlag && (_updateTicks - _lastButtonUpTicks) >= 2) {
-				ex = new Command(0, kCmdMessage, kMsgLButtonUp, 0, 0, 0, 1, 0, 0, 0);
-				ex->_excFlags |= 3;
-				_lastButtonUpTicks = _updateTicks;
-				ex->handle();
-			}
-			_mouseScreenPos = event.mouse;
-			break;
-		default:
-			break;
-		}
-	}
-
-	// pollEvent() is implemented only for video player. So skip it.
-	//if (event.kbd.keycode == MSG_SC11_SHOWSWING && _modalObject) {
-	//	_modalObject->pollEvent();
-	//}
-	return redraw;
+	return _game->updateEvents();
 }
 
-ArcadeInterface &NGIEngine::arcadeInterface() {
+Fullpipe::ArcadeInterface &NGIEngine::arcadeInterface() {
 	if (!_arcadeInterface)
-		_arcadeInterface.reset(new ArcadeInterface());
+		_arcadeInterface.reset(new Fullpipe::ArcadeInterface());
 	return *_arcadeInterface;
 }
 
@@ -987,21 +870,7 @@ MessageQueueBuilder &NGIEngine::messageQueueBuilder() {
 }
 
 void NGIEngine::freeGameLoader() {
-	_preloadManager.reset();
-	// the effects of the tremble items belong to the scenes that are destroyed with the loader
-	_tremble.reset();
-	// the help items point into the scene SC_HELP and the interactions of the loader
-	_help.reset();
-	_arcadeInterface.reset();
-	_dialogController.reset();
-	_moviePlayer.reset();
-	_debugger.reset(); // CGame::Destroy (FD124)
-	setCursor(0);
-	_floaters->deleteAllFlies();
-	_gameLoader.reset();
-	_currentScene = nullptr;
-	_scene2 = nullptr;
-	_loaderScene = nullptr;
+	_game->freeGameLoader();
 }
 
 // CGame::OnHide (FC16C); +112 is the settings, +8 of them the current profile
@@ -1065,12 +934,7 @@ void NGIEngine::deleteModalObject() {
 	if (!_modalObject)
 		return;
 
-	_modalObject->saveload();
-	BaseModalObject *tmp = _modalObject->_parentObj;
-
-	delete _modalObject;
-
-	_modalObject = tmp;
+	_game->closeModalObject();
 }
 
 // CGame::OnStartQueue (FCD3C); +4 (the game is serializable) is taken as set
@@ -1135,15 +999,22 @@ void NGIEngine::drawFrame(byte brightness) {
 	_frameBrightness = brightness;
 	_render.renderScene();
 	frameTimesMark(kFramePartDraw);
-	_system->copyRectToScreen(_backgroundSurface.getPixels(), _backgroundSurface.pitch, 0, 0, _backgroundSurface.w, _backgroundSurface.h);
+	presentRect(0, 0, _backgroundSurface.w, _backgroundSurface.h);
 }
 
 Common::Error NGIEngine::updateScreen(uint32 elapsed, byte &brightness, bool redraw) {
+	if (_game->updateScreen(elapsed)) {
+		++_updateTicks;
+		return Common::kNoError;
+	}
+
 	const bool timedUpdates = _gameVersion >= 201501;
 	if (!timedUpdates) {
 		_mouseVirtX = _mouseScreenPos.x + _sceneRect.left;
 		_mouseVirtY = _mouseScreenPos.y + _sceneRect.top;
 	}
+
+	_game->updateScrollSpeed();
 
 	// CGame::Update (FE5C4): every call draws and presents first, then UpdateContent runs;
 	// redraw is false for the extra updates of --debugflags=fast: they draw only when the update asks
@@ -1210,7 +1081,7 @@ Common::Error NGIEngine::updateScreen(uint32 elapsed, byte &brightness, bool red
 			_render.drawWidescreenOfs();
 			if (usesXMLProject() && _inputController)
 				_inputController->render();
-			_system->copyRectToScreen(_backgroundSurface.getPixels(), _backgroundSurface.pitch, 0, 0, _backgroundSurface.w, _backgroundSurface.h);
+			presentRect(0, 0, _backgroundSurface.w, _backgroundSurface.h);
 		}
 	} else if (drawn) {
 		// drawn at the start of the call
@@ -1222,7 +1093,7 @@ Common::Error NGIEngine::updateScreen(uint32 elapsed, byte &brightness, bool red
 		if (DebugMan.isDebugChannelEnabled(kDebugBounds))
 			_currentScene->renderDebug();
 		// CGame::Render: the scene says whether the inventory is drawn (not in the intro)
-		if (usesXMLProject() ? isInventoryRendered() : _inventoryScene != nullptr) {
+		if (usesXMLProject() ? isInventoryRendered() : _game->isInventoryDrawn()) {
 			if (usesXMLProject())
 				_inventory->render();
 			else
@@ -1232,6 +1103,8 @@ Common::Error NGIEngine::updateScreen(uint32 elapsed, byte &brightness, bool red
 			_updateScreenCallback();
 		if (brightness < 255)
 			drawAlphaRectangle(0, 0, _backgroundSurface.w, _backgroundSurface.h, brightness);
+	} else if (renderScene) {
+		_game->renderWithoutScene();
 	}
 
 	frameTimesMark(kFramePartDraw);

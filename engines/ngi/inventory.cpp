@@ -56,8 +56,8 @@ bool InventoryData::load(MfcArchive &file) {
 		t.pictureObjectHover = file.readUint16LE();
 		t.pictureObjectSelected = file.readUint16LE();
 		t.flags = file.readUint32LE();
-		t.field_C = 0;
-		t.field_A = -536;
+		t.state = 0;
+		t.max = -536;
 	}
 
 	return true;
@@ -95,7 +95,8 @@ Inventory2::Inventory2() {
 	_picture = nullptr;
 	_isInventoryOut = false;
 	_isLocked = 0;
-	_topOffset = -65;
+	// the 2005 build hides the panel one step further up
+	_topOffset = g_ngi->usesEngine2005() ? -72 : -65;
 }
 
 Inventory2::~Inventory2() {
@@ -133,7 +134,7 @@ void Inventory2::addItem(int itemId, int count) {
 }
 
 void Inventory2::addItem2(AniObject *obj) {
-	if (getInventoryPoolItemIndexById(obj->_id) >= 0 && getInventoryPoolItemFieldCById(obj->_id) != 2) {
+	if (getInventoryPoolItemIndexById(obj->_id) >= 0 && getInventoryPoolItemStateById(obj->_id) != 2) {
 		addItem(obj->_id, 1);
 		obj->hide();
 	}
@@ -159,7 +160,7 @@ void Inventory2::removeItem(int itemId, int count) {
 				}
 
 				if (getCountItemsWithId(itemId) < 0)
-					getInventoryPoolItemFieldCById(itemId);
+					getInventoryPoolItemStateById(itemId);
 
 				break;
 			}
@@ -217,10 +218,10 @@ int Inventory2::getInventoryPoolItemIdAtIndex(int itemId) {
 	return _itemsPool[itemId].id;
 }
 
-int Inventory2::getInventoryPoolItemFieldCById(int itemId) {
+int Inventory2::getInventoryPoolItemStateById(int itemId) {
 	for (uint i = 0; i < _itemsPool.size(); i++) {
 		if (_itemsPool[i].id == itemId)
-			return _itemsPool[i].field_C;
+			return _itemsPool[i].state;
 	}
 
 	return 0;
@@ -243,6 +244,11 @@ void Inventory2::setItemArea(int16 sceneId, const Common::Rect &area, int interv
 
 void Inventory2::recalcItemPos() {
 	debugC(2, kDebugInventory, "recalcItemPos()");
+
+	if (g_ngi->usesEngine2005()) {
+		recalcItemPos2005();
+		return;
+	}
 
 	_scene = g_ngi->findScene(_sceneId);
 
@@ -337,7 +343,12 @@ void Inventory2::recalcItemPos() {
 	}
 }
 
-void Inventory2::render() {
+void Inventory2::render(bool immediate) {
+	if (g_ngi->usesEngine2005()) {
+		render2005(immediate);
+		return;
+	}
+
 	if (!_scene)
 		return;
 
@@ -444,6 +455,9 @@ void Inventory2::slideOut() {
 }
 
 bool Inventory2::onMouseLKeyDown(Command *cmd) {
+	if (g_ngi->usesEngine2006())
+		return onMouseLKeyDown2006(cmd);
+
 	if (!_isInventoryOut)
 		return false;
 
@@ -558,7 +572,7 @@ void Inventory2::removeAllItems() {
 	unselectItem(0);
 
 	for (uint i = 0; i < _inventoryItems.size(); i++)
-		getInventoryPoolItemFieldCById(_inventoryItems[i].itemId);
+		getInventoryPoolItemStateById(_inventoryItems[i].itemId);
 
 	_inventoryItems.clear();
 }

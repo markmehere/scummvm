@@ -68,7 +68,6 @@ public:
 	Graphics::HotspotRenderer *createHotspotRenderer() override;
 	bool hideCursorForHotspots() const override { return false; }
 
-	static Common::Array<Common::Keymap *> initKeymaps(bool sequel = false);
 	static void registerDefaultSettings();
 	static const RunawayIOSResources *getIOSResources();
 
@@ -80,10 +79,8 @@ private:
 	Common::Error playIntro(RunawayMenu &menu, byte chapter = 0, RunawayIntro::Mode mode = RunawayIntro::kCompleteIntro);
 	Common::Error startChapter(RunawayMenu &menu, byte chapter, bool continuing = false);
 	Common::Error selectChapter(RunawayMenu &menu);
-	byte unlockedChapter() const override;
 	RunawayMenu::Settings readSettings() const override;
 	void applySettings(const RunawayMenu::Settings &settings, bool restoreDefaults) override;
-	void unlockChapter(byte chapter);
 	Common::Error playEnding(RunawayMenu &menu);
 	bool changeLanguage(Common::Language language) override;
 	bool menuInventoryOpen() const override;

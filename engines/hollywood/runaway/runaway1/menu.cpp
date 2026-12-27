@@ -112,8 +112,7 @@ void drawSavePanel(Graphics::ManagedSurface &screen, const Graphics::ManagedSurf
 
 bool RunawayMenu::Settings::operator==(const Settings &other) const {
 	return music == other.music && subtitles == other.subtitles && antialias == other.antialias &&
-		fastScrolling == other.fastScrolling && pointerSound == other.pointerSound &&
-		volume == other.volume && brightness == other.brightness;
+		fastScrolling == other.fastScrolling && pointerSound == other.pointerSound && volume == other.volume;
 }
 
 RunawayMenu::~RunawayMenu() { close(); }
@@ -168,7 +167,7 @@ bool RunawayMenu::load(RunawayGameType game, bool multilingual, bool restoredCon
 void RunawayMenu::open(const Graphics::ManagedSurface &screen, const Settings &settings, bool canSave, bool canLoad,
 		byte chapters, bool inventoryOpen) {
 	close();
-	_chapterCount = MIN<byte>(chapters, 6);
+	_chapterCount = chapters;
 	_selectedChapter = -1;
 	_optionsFrame = 0;
 	_inventoryFrame = 0;
@@ -183,14 +182,12 @@ void RunawayMenu::open(const Graphics::ManagedSurface &screen, const Settings &s
 	_notice.clear();
 	_saves.clear();
 	captureThumbnail(screen);
-	const uint16 key = *(const uint16 *)_cursor.getPixels();
-	CursorMan.pushCursor(_cursor.getPixels(), 60, 60, 30, 30, key, &kMenuFormat);
+	CursorMan.pushCursor(_cursor.rawSurface(), _cursor.w / 2, _cursor.h / 2, _cursor.getPixel(0, 0));
 	_cursorPushed = true;
 	CursorMan.showMouse(true);
 }
 
 void RunawayMenu::setChapterCount(byte chapters) {
-	chapters = MIN<byte>(chapters, 6);
 	if (_chapterCount != chapters) {
 		_chapterCount = chapters;
 		_selectedChapter = _chapterCount ? chapterAt(_mouse) : -1;
@@ -328,8 +325,12 @@ Common::Rect RunawayMenu::saveRect(uint index) const {
 	return Common::Rect(x, y, x + 204, y + 120);
 }
 
+int RunawayMenu::lastSavePage() const {
+	return MAX(0, (((int)_saves.size() + 2) / 3) * 3 - savePageSize());
+}
+
 int RunawayMenu::saveAt(Common::Point mouse) const {
-	for (uint i = 0; i < 12 && _firstSave + i < _saves.size(); ++i) {
+	for (uint i = 0; i < (uint)savePageSize() && _firstSave + i < _saves.size(); ++i) {
 		if (saveRect(i).contains(mouse))
 			return _firstSave + i;
 	}
@@ -367,6 +368,8 @@ RunawayMenu::Control RunawayMenu::controlAt(Common::Point mouse) const {
 	}
 	if (returnRect().contains(mouse))
 		return kPlay;
+	if (_page == kChapters)
+		return kNoControl;
 	if (_page == kName)
 		return labelRect(RunawayStrings::kSave, 690, 518).contains(mouse) ? kAcceptName : kNoControl;
 	if (_canSave && inventoryRect().contains(mouse))
@@ -374,7 +377,7 @@ RunawayMenu::Control RunawayMenu::controlAt(Common::Point mouse) const {
 	if (_page == kSaves) {
 		if (saveArrowRect(true).contains(mouse) && _firstSave > 0)
 			return kPrevious;
-		if (saveArrowRect(false).contains(mouse) && _firstSave + 12 < (int)_saves.size())
+		if (saveArrowRect(false).contains(mouse) && _firstSave + savePageSize() < (int)_saves.size())
 			return kNext;
 		return kNoControl;
 	}
@@ -462,7 +465,7 @@ RunawayMenu::Command RunawayMenu::adjust(int delta) {
 	if (_confirmation != kNoConfirmation)
 		return kNone;
 	if (_page == kSaves) {
-		_firstSave = CLIP(_firstSave + (delta > 0 ? -3 : 3), 0, MAX(0, (((int)_saves.size() + 2) / 3 - 4) * 3));
+		_firstSave = CLIP(_firstSave + (delta > 0 ? -3 : 3), 0, lastSavePage());
 		_focusedSave = saveAt(_mouse);
 		return kNone;
 	}
@@ -486,7 +489,7 @@ void RunawayMenu::browse(Command mode, const SaveStateList &saves, int newSlot) 
 		entry.setSaveSlot(newSlot);
 		entry.setDescription(text(RunawayStrings::kNewSave));
 		_saves.push_back(entry);
-		_firstSave = MAX<int>(0, ((int)_saves.size() - 1) / 3 * 3 - 9);
+		_firstSave = lastSavePage();
 	}
 	if (_saves.empty())
 		_notice = text(RunawayStrings::kNoSaves);
@@ -536,9 +539,8 @@ RunawayMenu::Command RunawayMenu::click(bool right) {
 	if (_dragging != kNoControl)
 		return kNone;
 	if (_page == kChapters) {
-		if (returnRect().contains(_mouse)) {
+		if (controlAt(_mouse) == kPlay)
 			return cancel();
-		}
 		_selectedChapter = chapterAt(_mouse);
 		return _selectedChapter >= 0 ? kStartChapter : kNone;
 	}
@@ -623,6 +625,7 @@ RunawayMenu::Command RunawayMenu::cancel() {
 	}
 	if (_chapterCount) {
 		_page = kChapters;
+		_selectedChapter = chapterAt(_mouse);
 		return kNone;
 	}
 	return kResume;
@@ -723,8 +726,8 @@ RunawayMenu::Command RunawayMenu::key(const Common::KeyState &keyState) {
 			case Common::KEYCODE_RIGHT: ++next; break;
 			case Common::KEYCODE_UP: next -= saveColumns(); break;
 			case Common::KEYCODE_DOWN: next += saveColumns(); break;
-			case Common::KEYCODE_PAGEUP: next -= 12; break;
-			case Common::KEYCODE_PAGEDOWN: next += 12; break;
+			case Common::KEYCODE_PAGEUP: next -= savePageSize(); break;
+			case Common::KEYCODE_PAGEDOWN: next += savePageSize(); break;
 			case Common::KEYCODE_HOME: next = 0; break;
 			case Common::KEYCODE_END: next = _saves.size() - 1; break;
 			case Common::KEYCODE_RETURN: case Common::KEYCODE_KP_ENTER: case Common::KEYCODE_SPACE:
@@ -734,8 +737,8 @@ RunawayMenu::Command RunawayMenu::key(const Common::KeyState &keyState) {
 			_focusedSave = CLIP(next, 0, (int)_saves.size() - 1);
 			if (_focusedSave < _firstSave)
 				_firstSave = _focusedSave / 3 * 3;
-			else if (_focusedSave >= _firstSave + 12)
-				_firstSave = _focusedSave / 3 * 3 - 9;
+			else if (_focusedSave >= _firstSave + savePageSize())
+				_firstSave = _focusedSave / 3 * 3 + 3 - savePageSize();
 			_notice.clear();
 			return kNone;
 		}
@@ -776,7 +779,7 @@ void RunawayMenu::operationDone(bool success) {
 				break;
 			}
 		}
-		_firstSave = MIN(_firstSave, MAX<int>(0, ((int)_saves.size() - 1) / 3 * 3 - 9));
+		_firstSave = MIN(_firstSave, lastSavePage());
 		_focusedSave = MIN(_focusedSave, (int)_saves.size() - 1);
 		_selectedSlot = -1;
 		if (_saves.empty())
@@ -843,7 +846,7 @@ void RunawayMenu::drawSaves(Graphics::ManagedSurface &screen) {
 }
 
 void RunawayMenu::drawSaveGrid(Graphics::ManagedSurface &screen) {
-	for (uint i = 0; i < 12 && _firstSave + i < _saves.size(); ++i) {
+	for (uint i = 0; i < (uint)savePageSize() && _firstSave + i < _saves.size(); ++i) {
 		const SaveStateDescriptor &entry = _saves[_firstSave + i];
 		const Common::Rect rect = saveRect(i);
 		const bool selected = (_confirmation != kNoConfirmation || _page == kName) ?
@@ -857,7 +860,7 @@ void RunawayMenu::drawSaveGrid(Graphics::ManagedSurface &screen) {
 	}
 	if (_firstSave > 0)
 		drawSaveArrow(screen, true);
-	if (_firstSave + 12 < (int)_saves.size())
+	if (_firstSave + savePageSize() < (int)_saves.size())
 		drawSaveArrow(screen, false);
 }
 

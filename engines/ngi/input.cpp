@@ -30,7 +30,7 @@
 #include "ngi/statics.h"
 #include "ngi/interaction.h"
 #include "ngi/xmlnode.h"
-#include "ngi/fullpipe/constants.h"
+#include "ngi/adv/fullpipe/constants.h"
 
 namespace NGI {
 
@@ -131,7 +131,7 @@ void Cursor::init() {
 	Scene *scene = g_ngi->findScene(ids.find(_sceneName.c_str()));
 	_object = scene ? scene->findVisibleObject(ids.find(_objectName.c_str()), 0) : nullptr;
 	if (!_object)
-		warning("CCursor::Init: the picture %s of the pointer %d was not found", _objectName.c_str(), _type);
+		warning("CCursor::Init: the picture %s of the pointer %d was not found", transCyrillic(_objectName), _type);
 	// the virtual StartMovement of a picture does not exist: only an animation moves
 	if (!_move.empty() && _object && _object->_objtype == kObjTypeStaticANIObject) {
 		static_cast<AniObject *>(_object)->startMovement(ids.find(_move.c_str()), 0, -1, false, true, false, -1, false);
@@ -332,66 +332,7 @@ void NGIEngine::winArcade() {
 }
 
 void NGIEngine::updateCursorCommon() {
-	VisibleObject *ani = _currentScene->findAniObjectAtPos(_mouseVirtX, _mouseVirtY);
-
-	PictureObject *pic = _currentScene->findPictureObjectAtPos(_mouseVirtX, _mouseVirtY);
-	if (!ani || (pic && pic->_z < ani->_z))
-		ani = pic;
-
-	int selId = getGameLoaderInventory()->getSelectedItemId();
-
-	_objectAtCursor = ani;
-
-	if (ani) {
-		_objectIdAtCursor = ani->_id;
-
-		if (!selId && ani->_id >= _minCursorId && ani->_id <= _maxCursorId) {
-			selId = _objectIdCursors[ani->_id - _minCursorId];
-			if (selId) {
-				_cursorId = selId;
-				return;
-			}
-		}
-		if (canInteractAny(_aniMan, ani, selId)) {
-			_cursorId = selId > 0 ? PIC_CSR_ITN_INV : PIC_CSR_ITN;
-			return;
-		}
-		if (selId) {
-			_cursorId = PIC_CSR_DEFAULT_INV;
-			return;
-		}
-		if (_objectIdAtCursor == ANI_LIFTBUTTON && ani->_objtype == kObjTypeStaticANIObject && lift_getButtonIdP(static_cast<AniObject *>(ani)->currStatics()->_id)) {
-			_cursorId = PIC_CSR_LIFT;
-			return;
-		}
-		if (_sceneRect.right - _mouseVirtX < 47 && _sceneRect.right < _sceneWidth - 1) {
-			_cursorId = PIC_CSR_GOFAR_R;
-			return;
-		}
-		if (_mouseVirtX - _sceneRect.left < 47 && _sceneRect.left > 0) {
-			_cursorId = PIC_CSR_GOFAR_L;
-			return;
-		}
-		_cursorId = PIC_CSR_DEFAULT;
-		return;
-	} else {
-		_objectIdAtCursor = 0;
-
-		if (selId) {
-			_cursorId = PIC_CSR_DEFAULT_INV;
-			return;
-		}
-		if (_sceneRect.right - _mouseVirtX < 47 && _sceneRect.right < _sceneWidth - 1) {
-			_cursorId = PIC_CSR_GOFAR_R;
-			return;
-		}
-		if (_mouseVirtX - _sceneRect.left < 47 && _sceneRect.left > 0) {
-			_cursorId = PIC_CSR_GOFAR_L;
-			return;
-		}
-	}
-
-	_cursorId = PIC_CSR_DEFAULT;
+	_game->updateCursorCommon();
 }
 
 void NGIEngine::initArcadeKeys(const char *varname) {

@@ -40,6 +40,21 @@ void RunawayEngine::enterChapterSix(uint entry) {
 }
 
 void RunawayEngine::chapterSixCues(uint first, uint last) {
+	static const FootstepCue steps[] = {
+		{kBalcony, 40, 5, 512, 0, {20, 44, 290, 291}},
+		{kPassage, 27, 5, 600, 150, {75}},
+		{kPassage, 15, 5, 100, 150, {6, 12, 18, 24, 27}},
+		{kPassage, 15, 5, 400, 150, {42, 50, 57, 63, 67}},
+		{kTreasure, 5, 14, -1, 0, {5, 10, 15}},
+		{kTreasure, 6, 14, -1, 0, {5, 9, 13, 17, 21, 25, 29, 32, 36, 41, 45, 49, 53, 57, 61, 65, 68}},
+		{kTreasure, 8, 14, -1, 0, {5, 9, 13, 17, 21, 25, 29, 32, 36, 41, 45, 49, 53, 57, 61, 65, 68, 72}},
+		{kTreasure, 9, 14, -1, 0, {5, 10, 15}},
+		{kTreasure, 11, 14, -1, 0, {5, 9, 13, 17, 21, 25, 29, 32, 36, 41, 45, 49, 53, 57, 61, 65, 68}},
+		{kTreasure, 14, 14, -1, 0, {5, 9, 13, 17, 21, 25, 29, 32, 36, 41, 45, 49, 53, 57, 61, 65, 68}},
+		{kTreasure, 15, 14, -1, 0, {5, 9, 13}}
+	};
+	playFootstepCues(steps, ARRAYSIZE(steps), first, last);
+
 	static const AnimationCue cues[] = {
 		{kCabin, 18, 13, 37, 1}, {kCabin, 18, 45, 38, 1},
 		{kCabin, 22, 49, 128, 1}, {kCabin, 23, 38, 34, 3},
@@ -215,7 +230,7 @@ RunawayEngine::Combination RunawayEngine::chapterSixCombination(Item first, Item
 	// Keep the original action numbers together with the cursor text for each pair.
 	const Item a = MIN(first, second), b = MAX(first, second);
 	if (a == kDemonDog && b == kSoap)
-		return {70, first == kSoap ? "LATHER UP DEMON DOG" : "UNLEASH RAGE ON DEMON DOG"};
+		return {70, first == kDemonDog && _strings.language() == Common::EN_ANY ? "UNLEASH RAGE ON DEMON DOG" : "LATHER UP DEMON DOG"};
 	if (b == kDemonDog && (a == kPaperweight || a == kNail || a == kLetterOpener || a == kBoard))
 		return {68, "UNLEASH RAGE ON DEMON DOG"};
 	if (a == kDemonDog || b == kDemonDog)
@@ -300,17 +315,21 @@ void RunawayEngine::beginPirateDialogue() {
 			enableQuestion(!prompts ? 2 : prompts == 2 && randomVariant(2) ? 3 : 4);
 		}
 		break;
-	case kPassage:
+	case kPassage: {
+		const uint count = _restoredContent && has(kPaperweight) ? 9 : 8;
 		for (int n = 0; n < 5; ) {
-			const uint i = randomVariant(8);
-			if (!_available[i]) {
-				_available[i] = true;
+			const uint i = randomVariant(count);
+			if (!_topics[i].available) {
+				_topics[i].available = true;
 				++n;
 			}
 		}
 		break;
+	}
 	case kOffice:
 		_crossedPirates = _crossingTime = 0;
+		// Only the introductory conversation starts with Brian choosing a pirate name.
+		_askAboutSong = _restoredContent && _page == 0;
 		enableQuestion(20, !flag(kAskedDuties));
 		enableQuestion(21, flag(kAskedDuties));
 		enableQuestion(22, flag(kAskedDuties) && !flag(kSignedCertificate));
@@ -320,6 +339,16 @@ void RunawayEngine::beginPirateDialogue() {
 		enableQuestion(36, flag(kPassedThirdQuestion) && !flag(kPassedQuiz));
 		enableQuestion(49, !flag(kSignedCertificate));
 		enableQuestion(50, flag(kAskedTests) && !flag(kSignedCertificate));
+		if (flag(kAskedDuties) && flag(kAskedTests) && !flag(kSignedCertificate)) {
+			setAnswer(22, 25);
+			setAnswer(49, 25);
+		}
+		if (flag(kStartedPirateQuiz)) {
+			setAnswer(28, 29);
+			setAnswer(76, 29);
+		}
+		if (flag(kAskedGrogRules) && randomVariant(2))
+			setAnswer(46, 47);
 		break;
 	default: break;
 	}
@@ -336,6 +365,11 @@ void RunawayEngine::choosePirateTopic(const Topic &topic) {
 				reply(90, response);
 			else
 				reply(0, 7);
+			const uint retort = randomVariant(3);
+			if (retort < 2)
+				say(80, 10 + retort);
+			else
+				say(0, 8);
 		}
 		setFlag(kGuardReply, topic.slot != 9);
 		animate(9, 40, 55);

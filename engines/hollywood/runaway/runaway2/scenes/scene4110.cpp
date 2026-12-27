@@ -32,7 +32,7 @@ const Hotspot kHotspots[] = {
 	{nullptr, {}, {}, 0, 0, 0, 0, 0, 0, nullptr},
 	{"ROOM", {607, 287}, {820, 280}, 301, 302, 0, 3, 4, 4, "LEAVE DECK"},
 	{"RUTGER", {343, 300}, {230, 230}, 303, 304, 0, 1, 3, 3, nullptr},
-	{"BROOM", {129, 413}, {92, 392}, 305, 306, 1, 0, 1, 2, nullptr},
+	{"BROOM", {129, 413}, {92, 392}, 305, 306, 0, 0, 1, 2, nullptr},
 	{"GARDENING SUPPLIES", {418, 300}, {482, 260}, 307, 308, 1, 1, 1, 2, nullptr},
 	{"DECK", {806, 447}, {1030, 600}, 309, 310, 0, 1, 4, 4, nullptr},
 	{"REFRIGERATOR", {200, 350}, {110, 337}, 311, 312, 1, 1, 1, 2, "OPEN #"},
@@ -64,7 +64,7 @@ const ItemAction kItems[] = {
 };
 
 const Response kResponses[] = {
-	{305, 5}, {321, 21}, {323, 23}, {325, 25}, {334, 34}, {336, 36}, {338, 38}
+	{321, 21}, {323, 23}, {325, 25}, {334, 34}, {336, 36}, {338, 38}
 };
 
 const Topic kTopics[] = {
@@ -104,9 +104,10 @@ const Topic kTopics[] = {
 };
 
 void crossDeck(RunawayEngine &vm) {
-	for (uint i = 0; i < 4; ++i) {
+	static const int steps[] = {1500, 1300, 1200, 1100};
+	for (int x : steps) {
 		vm.delay(300);
-		vm.effect(16 + vm.randomVariant(4));
+		vm.footstep(5, x, 80);
 	}
 }
 
@@ -139,10 +140,16 @@ bool performAction(RunawayEngine &vm, uint action) {
 			vm.converse();
 		}
 		break;
+	case 305:
+		if (!vm.flag(kSawBroom))
+			vm.approach(129, 413, 7);
+		vm.say(5, vm.restoredContentEnabled() && vm.flag(kSawBroom) ? vm.randomVariant(2) : 0);
+		vm.setFlag(kSawBroom);
+		break;
 	case 306:
 		vm.say(6);
-		vm.approach(129, 413, 6);
-		vm.reach(5, 3);
+		vm.approach(129, 413, 7);
+		vm.reach(5, 5);
 		vm.changeFlag(kTookBroom);
 		vm.receive(kBroom, 6, 1);
 		break;
@@ -158,8 +165,8 @@ bool performAction(RunawayEngine &vm, uint action) {
 		vm.say(7, 4);
 		vm.reply(7, 5);
 		vm.say(7, 6);
-		vm.approach(418, 300, 0);
-		vm.reach(4, 3);
+		vm.approach(418, 300, 1);
+		vm.reach(4, 0);
 		vm.changeFlag(kTookSand);
 		vm.receive(kSand, 7, 7);
 		break;
@@ -196,9 +203,18 @@ bool performAction(RunawayEngine &vm, uint action) {
 		}
 		break;
 	case 311: case 312:
-		if (!vm.flag(kSawFridge) || action == 311)
+		if (!vm.flag(kSawFridge)) {
+			vm.moveHead(RunawayHeadMovement::kDown, 2);
 			vm.say(11);
-		vm.setFlag(kSawFridge);
+			vm.setFlag(kSawFridge);
+			if (action == 312)
+				vm.delay(1000);
+		} else if (action == 311) {
+			if (vm.randomVariant(2))
+				vm.say(11);
+			else
+				vm.sayGlobal(19, 1);
+		}
 		if (action == 312)
 			vm.say(12);
 		break;
@@ -229,7 +245,16 @@ bool performAction(RunawayEngine &vm, uint action) {
 		break;
 	case 332: vm.sayGlobal(vm.flag(kJugContents) ? 2 : 301); break;
 	case 333: vm.sayGlobal(vm.flag(kJugContents) ? 10 : 300); break;
-	case 328: vm.sayGlobal(28); break;
+	case 328: {
+		const uint pick = vm.randomVariant(4);
+		if (pick < 2)
+			vm.sayGlobal(28);
+		else if (pick == 2)
+			vm.sayGlobal(1, vm.randomVariant(3));
+		else
+			vm.sayGlobal(32, vm.randomVariant(2));
+		break;
+	}
 	case 331: vm.say(28); break;
 	case 337: vm.sayGlobal(10); break;
 	case 340:
@@ -256,8 +281,16 @@ void RunawayEngine::hearBanging() {
 		return;
 
 	setFlag(kHeardBanging);
-	effect(120);
+	if (!_restoredContent)
+		effect(120);
 	approach(343, 300, 6);
+	if (_restoredContent) {
+		// The unfinished question about TV signals is in the wheelhouse speech bank.
+		_commands.push({kSay, 40960000});
+		_commands.push({kReply, 40960010, 35});
+		_commands.push({kSay, 40960020});
+		effect(120);
+	}
 	say(60);
 	reply(60, 1);
 	reply(60, 2);
@@ -345,16 +378,17 @@ void RunawayEngine::talkToRutger(const Topic &topic) {
 		say(80, 67);
 		reply(90, 67);
 		say(80, 68);
-		approach(248, 294, 6);
-		reach(4, 3);
+		approach(248, 294, 7);
+		reach(4, 0);
 		changeFlag(kTookHelmet);
 		receive(kHelmet, 80, 69);
 		checkDive(kHelmet);
 		break;
 	case 81: setFlag(kCalledNames); break;
 	case 82: if (!flag(kTookHelmet)) reply(90, 82); break;
+	case 85: setFlag(kRutgerFollowUp); break;
 	}
-	if (_page == 255 && topic.page != 90 && topic.question != 65) {
+	if (_page == 255 && topic.page != 90 && topic.question != 65 && !flag(kRutgerGoodbye)) {
 		approach(450, 320, 6);
 		say(80, 80);
 		approach(343, 300, 6);
@@ -409,7 +443,8 @@ void RunawayEngine::drawDeck() {
 		drawGraphic(16, 42 + mouth);
 	else
 		drawActor();
-	if (_position.y > 395)
+	const byte zone = walkZone(_position);
+	if (zone == 4 || zone == 5)
 		drawGraphic(5);
 	drawGraphic(4);
 }
