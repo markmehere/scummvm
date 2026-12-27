@@ -22,9 +22,12 @@ along with LiveCode.  If not see <http://www.gnu.org/licenses/>.  */
 
 #define MAX_EXP 7
 
-#ifndef __MC_EXEC__
-#include "exec.h"
-#endif
+#include "sysdefs.h"
+#include "answer.h"
+#include "exec-core.h"
+
+template<typename T> struct MCExecValueTraits;
+struct MCExecValue;
 
 class MCExpression
 {
@@ -39,10 +42,10 @@ protected:
 public:
 	MCExpression();
 	virtual ~MCExpression();
-	
+
 	virtual Parse_stat parse(MCScriptPoint &, bool the);
 
-	
+
 	// Evaluate the expression as its natural type basic type (note that
 	// execvalue's cannot be set/enum/custom, they should all be resolved
 	// to the appropriate basic type first!). This form should be used for
@@ -50,34 +53,34 @@ public:
 	// and thus have variant return type (such as MCProperty).
 
 	virtual void eval_ctxt(MCExecContext& ctxt, MCExecValue& r_value);
-	
+
 	// Evaluate the expression as a container, and place the reference to
 	// the container's value in r_ref.
     // EP-less version of evaluation functions
     virtual bool evalcontainer(MCExecContext& ctxt, MCContainer& r_container);
 
-	// Return the var-ref which lies at the root of this expression. 
+	// Return the var-ref which lies at the root of this expression.
 	// A return value of NULL means that there is no root variable.
 	// The purpose of this call is to analyze (after parsing) whether the
 	// left and right hand side of an variable mutation command share the
 	// same variable. It is designed to be used at parse-time, not exec-time.
 	virtual MCVarref *getrootvarref(void);
-	
+
 	//////////
-	
+
 	template <typename T>
 	void eval(MCExecContext& ctxt, T& r_value)
 	{
 		eval_typed(ctxt, MCExecValueTraits<T>::type_enum, &r_value);
     }
-	
+
 	// This method evaluates the the MCExpression as the specified type. The
 	// value ptr should be a pointer to the appropriate native value to store
 	// the result.
 	void eval_typed(MCExecContext& ctxt, MCExecValueType return_type, void* return_value);
-	
+
 	//////////
-	
+
 	void setrank(Factor_rank newrank)
 	{
 		rank = newrank;
@@ -135,7 +138,7 @@ public:
 	Parse_stat getparams(MCScriptPoint &spt, MCParameter **params);
 	void initpoint(MCScriptPoint &);
 	static bool compare_array_element(void *context, MCArrayRef array, MCNameRef key, MCValueRef value);
-    
+
 private:
     /* The single parameter is parsed to the 'single' argument of parseexp -
      * for 0 param fetches this is False, for others this is True. */

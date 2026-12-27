@@ -50,6 +50,11 @@
 #include "hc_import_bridge.h"
 #include "hc_stack_dump.h"
 #include "util.h"
+#include "hc/globals-core.h"
+#include "hc/exec.h"
+#include "hc/variable.h"
+#include "hc/hndlrlst.h"
+
 
 /**
  * When detection is compiled dynamically, directory globs end up in detection plugin and
@@ -488,6 +493,7 @@ Common::Error DirectorEngine::run() {
 	// initial movie (and the machinery it needs) is loaded.
 	MCInitialize();
 	MCS_init();
+	X_open(0, nullptr, nullptr);
 	for (uint i = 0; i < hcStackPaths.size(); ++i) {
 		MCHcstak *stack = nullptr; // owned by hcStacks from here on
 		IO_stat stat = hc_import_buffer(hcStackPaths[i], stack);
@@ -500,14 +506,48 @@ Common::Error DirectorEngine::run() {
 		}
 	}
 
+	// PoC: run one tiny HyperTalk script through the imported executor.
+	// Expected MUSIC: "Blues Bass Piano Sax"
+	{
+		const char *scriptText = "global MUSIC, BASS, PIANO\n"
+			"put \"Bass\" into BASS\n"
+			"put \"Piano\" into PIANO\n"
+			"put \"Jazz\" && BASS && PIANO into MUSIC\n"
+			"put \"Blues\" into word 1 of MUSIC\n"
+			"put \" Sax\" after last word of MUSIC";
+		MCStringRef script = nullptr;
+		if (MCStringCreateWithCString(scriptText, script)) {
+			MCExecContext ctxt;
+			// doscript runs handlerless: MCScriptPoint takes the handler
+			// list from the context, and MCGlobal::parse dereferences it
+			// unguarded. Give it a standalone list (intentionally leaked:
+			// its globals are also in the MCglobals list, and this PoC
+			// runs once).
+			MCHandlerlist *handlerList = new MCHandlerlist();
+			ctxt.SetHandlerList(handlerList);
+			ctxt.doscript(ctxt, script, 1, 0);
+			debug("osmo hypertalk: stat=%d hasError=%d", (int)ctxt.GetExecStat(), (int)ctxt.HasError());
+			MCVariable *musicVar = MCVariable::lookupglobal_cstring("MUSIC");
+			if (musicVar) {
+				MCStringRef musicStr = nullptr;
+				if (ctxt.ConvertToString(musicVar->getvalueref(), musicStr) && musicStr)
+					debug("osmo hypertalk: MUSIC='%s'", MCStringGetCString(musicStr));
+				if (musicStr)
+					MCValueRelease(musicStr);
+			} else {
+				debug("osmo hypertalk: MUSIC global not found");
+			}
+			MCValueRelease(script);
+		} else {
+			debug("osmo hypertalk: MCStringCreateWithCString failed");
+		}
+	}
 	debug("osmo hc backgrounds: %u background bitmap(s) collected for browsing", hcBackgroundBitmaps.size());
 
 	if (debugChannelSet(-1, kDebugConsole)) {
 		g_debugger->attach();
 		g_system->updateScreen();
 	}
-	MCS_shutdown();
-	MCFinalize();
 	hc_reset_quit_signals();
 
 #ifdef USE_IMGUI
@@ -647,6 +687,10 @@ Common::Error DirectorEngine::run() {
 	if (debugChannelSet(10, kDebugSaving)) {
 		//_mainArchive->writeToFile(Common::String(""), getCurrentMovie());
 	}
+
+	X_close();
+	MCS_shutdown();
+	MCFinalize();
 
 	return Common::kNoError;
 }

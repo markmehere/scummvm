@@ -22,11 +22,7 @@ along with LiveCode.  If not see <http://www.gnu.org/licenses/>.  */
 #ifndef	__MC_VARIABLE__
 #define	__MC_VARIABLE__
 
-#ifndef __MC_EXPRESSION__
 #include "express.h"
-
-#include <new>
-#endif
 
 #define kMCEncodedValueTypeUndefined 1
 #define kMCEncodedValueTypeEmpty 2

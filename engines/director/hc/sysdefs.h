@@ -1316,6 +1316,12 @@ struct MCObjectPtr
         part_id = p_obj_ptr . part_id;
         return *this;
     }
+
+    // PoC mock helpers so exec-engine.cpp's MCtargetptr code compiles:
+    // upstream MCObjectPtr converts to bool and dereferences to MCObject.
+    operator bool() const { return object != nullptr; }
+    MCObject *operator->() const { return object; }
+    uint32_t getPart() const { return part_id; }
 };
 #endif
 
@@ -1370,6 +1376,9 @@ struct MCObjectChunkIndexPtr
     MCNameRef index;
 };
 #endif
+
+extern bool MCS_isfinite(double p_number);
+extern bool MCS_isnan(double p_number);
 
 //////////////////////////////////////////////////////////////////////
 

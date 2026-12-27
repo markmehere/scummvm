@@ -42,7 +42,7 @@ public:
 		/* UNCHECKED */ MCStringCreateMutable(0, &buffer);
 		errorline = errorpos = 0;
 		depth = 0;
-		thrown = False;
+		thrown = false;
 	}
 	void add(uint16 id, MCScriptPoint &);
 	void add(uint16 id, uint16 line, uint16 pos);
@@ -127,4 +127,3 @@ private:
 	static MCErrorKeyCapture *s_current;
 };
 #endif
-

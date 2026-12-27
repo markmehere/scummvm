@@ -246,6 +246,37 @@ MODULE_OBJS = \
 	hc/securemode.o \
 	hc/objectproxy-core.o \
 	hc/dskmac.o \
+	hc/mcerror.o \
+	hc/literal.o \
+	hc/express.o \
+	hc/variable.o \
+	hc/exec-core.o \
+	hc/exec-stubs.o \
+	hc/statemnt.o \
+	hc/cmds.o \
+	hc/md5.o \
+	hc/sha1.o \
+	hc/uuid.o \
+	hc/param.o \
+	hc/scriptpt.o \
+	hc/keywords.o \
+	hc/hndlrlst.o \
+	hc/parentscript.o \
+	hc/operator.o \
+	hc/newobj.o \
+	hc/chunk.o \
+	hc/exec-engine.o \
+	hc/lextable.o \
+	hc/exec-math.o \
+	hc/exec-logic.o \
+	hc/exec-strings.o \
+	hc/exec-strings-chunk.o \
+	hc/exec-keywords.o \
+	hc/exec-datetime.o \
+	hc/exec-filters.o \
+	hc/handler.o \
+	hc/date.o \
+	hc/patternmatcher.o \
 	hc/libfoundation/foundation-array.o \
 	hc/libfoundation/foundation-bidi.o \
 	hc/libfoundation/foundation-cf.o \

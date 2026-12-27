@@ -45,6 +45,8 @@ namespace Director {
 //                                           re-indented for reading
 //   cards/NNN_card-<id>-bkg-<bkgdid>-scripts.txt  likewise for its background
 //   backgrounds/NNN_bkgd-<id>.json  one per background, likewise
+//   snds/<name>-<id>.aiff           one per sound in stack->snds (<id>.aiff
+//                                   when unnamed); sample bytes as imported
 //   bitmaps/NNN_bmap-<id>.json      one per non-background bitmap: rect/mrect
 //                                   are where its data/mask planes go on the
 //                                   card, canvas is their union; NNN is the

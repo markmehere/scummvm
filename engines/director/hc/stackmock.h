@@ -33,6 +33,7 @@ class MCStack : public MCObject
 		{
 			return filename;
 		}
+		bool ishypertalkcompatible(void); // defined in exec-stubs.cpp (real stack.h declares it too)
 };
 
 

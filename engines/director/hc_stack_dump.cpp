@@ -23,7 +23,8 @@
 // coordinates against the stack's rect, so canvas.left/top is simply
 // where to blit the BMP. Background bitmaps are copied alongside each of
 // their cards (cards/NNN_card-bkgd-...-bmp-....{bmp,json}) and omitted
-// from bitmaps/, which keeps only the rest. Deliberately omitted: the
+// from bitmaps/, which keeps only the rest. Stack sounds go to snds/ as
+// AIFFs. Deliberately omitted: the
 // raw data/mask bytes (in the BMPs), the card "objects" arrays, text
 // style runs beyond nruns, and MCValueRef internals.
 
@@ -256,6 +257,106 @@ bool closeJson(FILE *f) {
 	return fclose(f) == 0;
 }
 
+void put16BE(FILE *f, uint16 v) {
+	fputc((v >> 8) & 0xff, f);
+	fputc(v & 0xff, f);
+}
+
+void put32BE(FILE *f, uint32 v) {
+	fputc((v >> 24) & 0xff, f);
+	fputc((v >> 16) & 0xff, f);
+	fputc((v >> 8) & 0xff, f);
+	fputc(v & 0xff, f);
+}
+
+// AIFF sample rates are 80-bit IEEE extended (sign, biased exponent,
+// 64-bit mantissa with explicit integer bit); here only integer Hz.
+void putRateBE(FILE *f, uint32 rate) {
+	if (rate == 0) {
+		for (int i = 0; i < 10; ++i)
+			fputc(0, f);
+		return;
+	}
+	int exp = 0;
+	for (uint32 t = rate; t > 1; t >>= 1)
+		exp++;
+	uint64 mantissa = (uint64)rate << (63 - exp);
+	put16BE(f, (uint16)(16383 + exp));
+	for (int i = 7; i >= 0; --i)
+		fputc((mantissa >> (i * 8)) & 0xff, f);
+}
+
+// "name-id" (“id” alone when unnamed); HyperCard finds sounds by name,
+// so the name leads and the (usually irrelevant) id only disambiguates.
+Common::String soundFileStem(const MCHcsnd *snd) {
+	Common::String name;
+	if (snd->m_name) {
+		MCAutoStringRefAsCString t_name_str;
+		/* UNCHECKED */ t_name_str.Lock(MCNameGetString(snd->m_name));
+		const char *t_name = *t_name_str;
+		if (t_name)
+			name = t_name;
+	}
+	for (uint i = 0; i < name.size(); ++i) {
+		char c = name[i];
+		if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+		      (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-'))
+			name.setChar('_', i);
+	}
+	if (name.size() > 200)
+		name.erase(200);
+	if (name.empty())
+		return Common::String::format("%u", (unsigned)snd->id);
+	return Common::String::format("%s-%u", name.c_str(), (unsigned)snd->id);
+}
+
+// One MCHcsnd as an AIFF file. import() leaves 8-bit samples signed and
+// 16-bit samples big-endian -- exactly AIFF's layout -- so the bytes go
+// out unchanged; routing them through host-order int16s would byte-swap
+// the 16-bit sounds on little-endian hosts.
+bool writeSoundAiff(const Common::String &path, const MCHcsnd *snd) {
+	if (!snd->data || snd->size == 0 || snd->rate == 0 ||
+	    (snd->channels != 1 && snd->channels != 2) ||
+	    (snd->width != 1 && snd->width != 2)) {
+		warning("hc_dump_stack_json: skipping sound id %u in '%s'", (unsigned)snd->id, path.c_str());
+		return false;
+	}
+	uint32 frameSize = (uint32)snd->channels * snd->width;
+	uint32 frames = snd->size / frameSize;
+	if (frames == 0)
+		return false;
+	uint32 dataSize = frames * frameSize;
+	uint32 pad = dataSize & 1; // chunks are even-sized
+
+	FILE *f = fopen(path.c_str(), "wb");
+	if (!f) {
+		warning("hc_dump_stack_json: cannot open '%s'", path.c_str());
+		return false;
+	}
+	fwrite("FORM", 1, 4, f);
+	put32BE(f, 4 + (8 + 18) + (8 + 8 + dataSize) + pad);
+	fwrite("AIFF", 1, 4, f);
+	fwrite("COMM", 1, 4, f);
+	put32BE(f, 18);
+	put16BE(f, snd->channels);
+	put32BE(f, frames);
+	put16BE(f, snd->width * 8);
+	putRateBE(f, snd->rate);
+	fwrite("SSND", 1, 4, f);
+	put32BE(f, 8 + dataSize);
+	put32BE(f, 0); // offset
+	put32BE(f, 0); // block size
+	fwrite(snd->data, 1, dataSize, f);
+	if (pad)
+		fputc(0, f);
+	bool ok = ferror(f) == 0;
+	if (fclose(f) != 0)
+		ok = false;
+	if (!ok)
+		warning("hc_dump_stack_json: cannot write '%s'", path.c_str());
+	return ok;
+}
+
 // A background as one JSON object; written both to backgrounds/ and,
 // with seq = the owning card's sequence and cardId set, alongside it.
 // No "objects" array (not renderable). "text" last: no trailing comma.
@@ -387,10 +488,26 @@ bool firstWordIs(const char *start, const char *end, const char *word) {
 	return end - start == (ptrdiff_t)len || !isalpha((unsigned char)start[len]);
 }
 
+// Does the trimmed line [start,end) end with this exact word (case-
+// insensitive, so "then" as a whole last word)?
+bool lastWordIs(const char *start, const char *end, const char *word) {
+	size_t len = strlen(word);
+	if ((size_t)(end - start) < len)
+		return false;
+	const char *w = end - len;
+	for (size_t i = 0; i < len; ++i) {
+		if (tolower((unsigned char)w[i]) != word[i])
+			return false;
+	}
+	return w == start || !isalpha((unsigned char)w[-1]);
+}
+
 // Re-indent a raw HyperTalk script (two spaces per level): indent after
-// a line beginning "on", "if" (and the other block openers "repeat",
-// "while", "try"), deindent before "end", and deindent before then
-// re-indent after "else" (the else line sits shallower).
+// a line beginning "on", "if" ending in "then" (a trailing
+// "then <statement>" is a single-line if, so no indent and no matching
+// "end"), and the other block openers ("repeat", "while", "try"),
+// deindent before "end", and deindent before then re-indent after
+// "else" (the else line sits shallower).
 void writeIndentedScript(FILE *f, const char *script) {
 	int level = 0;
 	const char *p = script;
@@ -421,7 +538,8 @@ void writeIndentedScript(FILE *f, const char *script) {
 		fputc('\n', f);
 		if (isElse)
 			++level;
-		else if (firstWordIs(start, end, "on") || firstWordIs(start, end, "if") ||
+		else if (firstWordIs(start, end, "on") ||
+		         (firstWordIs(start, end, "if") && lastWordIs(start, end, "then")) ||
 		         firstWordIs(start, end, "repeat") || firstWordIs(start, end, "while") ||
 		         firstWordIs(start, end, "try"))
 			++level;
@@ -542,9 +660,11 @@ uint32 hc_dump_stack_json(MCHcstak *stack, const Common::Path &stackPath, uint s
 	Common::String cardsDir = dir + "/cards";
 	Common::String bkgdsDir = dir + "/backgrounds";
 	Common::String bmapsDir = dir + "/bitmaps";
+	Common::String sndsDir = dir + "/snds";
 	makeDir(cardsDir);
 	makeDir(bkgdsDir);
 	makeDir(bmapsDir);
+	makeDir(sndsDir);
 
 	// Collected background bitmaps skip this whole stack when excluded.
 	const bool stackExcluded = isExcludedStack(stackPath, stackIndex);
@@ -787,8 +907,20 @@ uint32 hc_dump_stack_json(MCHcstak *stack, const Common::Path &stackPath, uint s
 		} while (bmap && bmap != first);
 	}
 
-	debug("osmo hc json: wrote %u JSON/script file(s) for '%s' to '%s'",
-	      written, stackPath.toString('/').c_str(), dir.c_str());
+	// ---- snds/<name>-<id>.aiff (id alone when unnamed) ----
+	uint32 soundsWritten = 0;
+	if (stack->snds) {
+		MCHcsnd *first = stack->snds;
+		MCHcsnd *snd = first;
+		do {
+			if (writeSoundAiff(sndsDir + "/" + soundFileStem(snd) + ".aiff", snd))
+				soundsWritten++;
+			snd = snd->next();
+		} while (snd && snd != first);
+	}
+
+	debug("osmo hc json: wrote %u JSON/script file(s) and %u sound file(s) for '%s' to '%s'",
+	      written, soundsWritten, stackPath.toString('/').c_str(), dir.c_str());
 	return written;
 }
 
