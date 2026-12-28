@@ -39,7 +39,7 @@
 #include "director/window.h"
 #include "director/castmember/castmember.h"
 #include "director/debugger/debugtools.h"
-#include "hc/hcnb.h" // MCHccard completeness for _hcCards entries in browseAdvance()
+#include "hc/hcnb.h" // MCHccard completeness for _hcInterestingCards entries in browseAdvance()
 #include "hc_actions.h" // hc_on_mouse_down/up(), hc_on_idle() pass-off
 
 namespace Director {
@@ -70,15 +70,15 @@ bool DirectorEngine::processEvents(bool captureClick, bool skipWindowManager) {
 		// instead of/in addition to Director handling. Mac had one button,
 		// so both ScummVM buttons map to the same HC messages; the right
 		// button additionally advances the browse sequence after this loop.
-		if (_stage && _stage->getHCCard() &&
+		if (_activeCard &&
 		    (event.type == Common::EVENT_LBUTTONDOWN || event.type == Common::EVENT_RBUTTONDOWN ||
 		     event.type == Common::EVENT_LBUTTONUP || event.type == Common::EVENT_RBUTTONUP)) {
 			Common::Rect inner = _stage->getMacWindow()->getInnerDimensions();
 			Common::Point cardPos(event.mouse.x - inner.left, event.mouse.y - inner.top);
 			if (event.type == Common::EVENT_LBUTTONDOWN || event.type == Common::EVENT_RBUTTONDOWN)
-				hc_on_mouse_down(_stage->getHCStack(), _stage->getHCCard(), cardPos);
+				hc_on_mouse_down(_activeStack, _activeCard, cardPos);
 			else
-				hc_on_mouse_up(_stage->getHCStack(), _stage->getHCCard(), cardPos);
+				hc_on_mouse_up(_activeStack, _activeCard, cardPos);
 		}
 
 		if (Director::DT::isMouseInputIgnored()) {
@@ -149,19 +149,36 @@ bool DirectorEngine::processEvents(bool captureClick, bool skipWindowManager) {
 	return false;
 }
 
+void DirectorEngine::showHCCard(MCHcstak *stack, MCHccard *card) {
+	if (!_stage)
+		return;
+	setCurrentWindow(_stage);
+	g_lingo->switchStateFromWindow();
+	_activeStack = stack;
+	_activeCard = card;
+	_currentWindow->setHCCard(stack, card); // supersedes any queued movie and stops its sound
+}
+
 void DirectorEngine::browseAdvance() {
-	if (!_stage || _hcCards.empty())
+	if (!_stage || _hcInterestingCards.empty())
 		return;
 
 	// One sequence to step through: the interesting HC cards, collected by
 	// hc_populate_interesting(). Pure Director movies are no longer
 	// browsed: a window without a card plays its movie as usual.
-	_browseIndex = (_browseIndex + 1) % (int)_hcCards.size();
-	setCurrentWindow(_stage);
-	g_lingo->switchStateFromWindow();
-
-	const HCInterestingCard &next = _hcCards[_browseIndex];
-	_currentWindow->setHCCard(next.stack, next.card); // also supersedes any queued movie and stops its sound
+	//
+	// Advancing always continues from _browseIndex, the last interesting
+	// position reached by advancing -- whatever card is currently showing
+	// (_activeCard, reached by left-click navigation to any card, in any
+	// stack) does not move it. So if the next interesting card is already
+	// showing, this simply reloads it (and reruns its onIdle below).
+	_browseIndex = (_browseIndex + 1) % (int)_hcInterestingCards.size();
+	const HCInterestingCard &next = _hcInterestingCards[_browseIndex];
+	// Right-click/movie-end advance stops the previous card's sound (all
+	// channels, as Window::setHCCard used to). Script gotos must not:
+	// showHCCard() itself stops nothing.
+	_stage->getSoundManager()->stopSound();
+	showHCCard(next.stack, next.card);
 	debug("osmo browse: card #%d id %u (bkgd %u, bmap %u) shown", _browseIndex + 1,
 	      next.card ? next.card->id : 0, next.card ? next.card->bkgdid : 0, next.card ? next.card->bmapid : 0);
 

@@ -231,6 +231,7 @@ MODULE_OBJS = \
 	hc_import_bridge.o \
 	hc_bmap_dump.o \
 	hc_actions.o \
+	hc_mock_parser.o \
 	hc_sound.o \
 	hc_render.o \
 	hc_stack_dump.o \

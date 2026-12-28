@@ -30,6 +30,7 @@
 #include "common/tokenizer.h"
 
 #include "graphics/macgui/macwindowmanager.h"
+#include "gui/message.h"
 #include "graphics/wincursor.h"
 
 #include "director/director.h"
@@ -185,7 +186,8 @@ DirectorEngine::~DirectorEngine() {
 	for (auto &it : _windowList) {
 		it->decRefCount();
 	}
-	_stage->decRefCount();
+	if (_stage)
+		_stage->decRefCount();
 	_stage = nullptr;
 	if (_currentWindow) {
 		_currentWindow->decRefCount();
@@ -300,12 +302,11 @@ Common::Error DirectorEngine::run() {
 
 	// osmo: the HC stacks in the EXE folder (the 'CO'-prefixed siblings),
 	// whose interesting cards browseAdvance() in events.cpp steps through
-	// on a right click, or when the intro movie ends. _hcCards/_browseIndex
-	// are members now, consumed there.
+	// on a right click, or when the intro movie ends. _hcInterestingCards,
+	// _browseIndex and _activeStack/_activeCard are members now, consumed there.
 	Common::Array<Common::String> browseExcluded;
 	Common::Array<Common::Path> hcStackPaths;
-	Common::Array<MCHcstak *> hcStacks;
-	Common::Array<Common::Path> hcStackOkPaths; // parallel to hcStacks (imports that succeeded)
+	Common::Array<Common::Path> hcStackOkPaths; // parallel to _hcStacks (imports that succeeded)
 
 	if (_gameDescription->desc.gameId == Common::String("osmo")) {
 		Common::Path rawPath(_gameDescription->desc.filesDescriptions[0].fileName);
@@ -336,7 +337,9 @@ Common::Error DirectorEngine::run() {
 
 						hcStackPaths.push_back(parentPath.join(name));
 
-					} else if (name.contains(".")) {
+					} else if (name.contains(".") && !name.hasSuffix(".")) {
+						// A trailing dot is a legit movie name (vwCastleInstru.):
+						// treat it as a plain movie, not an exclusion.
 						excludedReason = "'.' in name";
 					}
 
@@ -355,6 +358,49 @@ Common::Error DirectorEngine::run() {
 			} else {
 				debug("osmo browse: getChildren failed for parent '%s'", parentPath.toString('/').c_str());
 			}
+		}
+
+		// "CO.Hard Disk" lives outside "Cosmic Osmo Files" on the CD, so
+		// the sibling scan above can miss it. ScummVM only searches
+		// archives it has been given, never parent folders, so look it
+		// up by name: it is in an archive if the game path is the CD
+		// root, if it was copied into "Cosmic Osmo Files" (then the
+		// scan above already queued it: dedup below), or if the CD
+		// root is set as the game's Extra path, which the core adds
+		// to SearchMan before the engine runs.
+		// Second, lower-priority pass: a Finder copy of the stack is
+		// still the stack, so accept "Copy of CO.Hard Disk" if the
+		// exact name is nowhere to be found.
+		Common::ArchiveMemberPtr hardDisk;
+		Common::Path hardDiskPath;
+		const char *hardDiskCandidates[] = { "CO.Hard Disk", "Copy of CO.Hard Disk" };
+		for (uint c = 0; c < 2 && !hardDisk; ++c) {
+			hardDisk = SearchMan.getMember(Common::Path(hardDiskCandidates[c]));
+			if (hardDisk)
+				hardDiskPath = hardDisk->getPathInArchive();
+		}
+		if (hardDisk) {
+			bool queued = false;
+			for (uint i = 0; i < hcStackPaths.size(); ++i)
+				if (hcStackPaths[i] == hardDiskPath)
+					queued = true;
+			if (!queued)
+				hcStackPaths.push_back(hardDiskPath);
+			warning("osmo browse: CO.Hard Disk queued from '%s'", hardDiskPath.toString('/').c_str());
+		} else {
+			warning("osmo browse: CO.Hard Disk not found - copy it into 'Cosmic Osmo Files', or set the game's Extra path (Game Options > Paths) to the folder containing it");
+			// warning() is log-only; this is the on-screen version.
+			// The stack is required, so quit straight away rather
+			// than carrying on without it (error() would also exit,
+			// but without unwinding run()). Dialog skipped for
+			// fewframesonly, cf. LB::b_alert, so automated runs
+			// never block on it.
+			if (!debugChannelSet(-1, kDebugFewFramesOnly)) {
+				GUI::MessageDialog dialog("CO.Hard Disk was not found.\n\n"
+					"Copy it into 'Cosmic Osmo Files' then restart.");
+				dialog.runModal();
+			}
+			return Common::kNoGameDataFoundError;
 		}
 	}
 	// Muse ember's initial exploratory changes end
@@ -453,14 +499,19 @@ Common::Error DirectorEngine::run() {
 	MCS_init();
 	X_open(0, nullptr, nullptr);
 	for (uint i = 0; i < hcStackPaths.size(); ++i) {
-		MCHcstak *stack = nullptr; // owned by hcStacks from here on
+		MCHcstak *stack = nullptr; // owned by _hcStacks from here on
 		IO_stat stat = hc_import_buffer(hcStackPaths[i], stack);
+		// Print every stack we load: path, result, and the stack's own
+		// name, so illegitimate arrivals (e.g. via the Extra path
+		// archive, from which only CO.Hard Disk is ever queued) are
+		// visible in the log.
+		warning("osmo import: '%s' stat=%d stack=%p name='%s'", hcStackPaths[i].toString('/').c_str(), (int)stat, (void *)stack, (stack && stack->name) ? stack->name : "(null)");
 		if (stack) {
-			hcStacks.push_back(stack);
+			_hcStacks.push_back(stack);
 			hcStackOkPaths.push_back(hcStackPaths[i]);
 			// hc_dump_stack_bmaps(stack, hcStackPaths[i], i);
 			// hc_dump_stack_json(stack, hcStackPaths[i], i, backgrounds);
-			hc_populate_interesting(stack, hcStackPaths[i], i, _hcCards);
+			hc_populate_interesting(stack, hcStackPaths[i], i, _hcInterestingCards);
 		}
 	}
 
@@ -500,7 +551,7 @@ Common::Error DirectorEngine::run() {
 			debug("osmo hypertalk: MCStringCreateWithCString failed");
 		}
 	}
-	debug("osmo hc cards: %u interesting card(s) collected for browsing", _hcCards.size());
+	debug("osmo hc cards: %u interesting card(s) collected for browsing", _hcInterestingCards.size());
 
 	if (debugChannelSet(-1, kDebugConsole)) {
 		g_debugger->attach();
@@ -574,7 +625,7 @@ Common::Error DirectorEngine::run() {
 	_system->setImGuiCallbacks(ImGuiCallbacks());
 #endif
 
-	// The stacks lived in hcStacks for the whole run; the stage window only
+	// The stacks lived in _hcStacks for the whole run; the stage window only
 	// borrows its current one, so detach it before deleting them. Deliberately
 	// no second MCInitialize() here: that reinstalls LiveCode's signal
 	// handlers and appeared to hang exit (only SIGKILL got out). And a plain
@@ -582,11 +633,13 @@ Common::Error DirectorEngine::run() {
 	// type registry), so hc_delete_stack() detaches the values first.
 	if (_stage)
 		_stage->setHCCard(nullptr, nullptr); // clears any borrowed stack/card too
-	for (uint i = 0; i < hcStacks.size(); ++i) {
-		hc_delete_stack(hcStacks[i]);
+	for (uint i = 0; i < _hcStacks.size(); ++i) {
+		hc_delete_stack(_hcStacks[i]);
 	}
-	hcStacks.clear();
-	_hcCards.clear(); // card/stack pointers into the stacks just deleted
+	_hcStacks.clear();
+	_hcInterestingCards.clear(); // card/stack pointers into the stacks just deleted
+	_activeStack = nullptr; // ditto: the active card was one of those stacks'
+	_activeCard = nullptr;
 	hc_reset_quit_signals();
 
 	if (debugChannelSet(10, kDebugSaving)) {

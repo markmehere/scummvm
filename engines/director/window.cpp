@@ -571,20 +571,18 @@ void Window::setHCStack(MCHcstak *stack) {
 	_hcStack = stack;
 	_hcCard = nullptr;
 	_hcDirty = stack != nullptr;
-	if (stack) {
+	if (stack)
 		_nextMovie.movie.clear(); // showing a stack supersedes a queued movie
-		_soundManager->stopSound(); // ...and silences the movie it replaces
-	}
+	// Deliberately no stopSound() here: a sound started by a script just
+	// before a "go to" must survive the switch (see setHCCard below).
 }
 
 void Window::setHCCard(MCHcstak *stack, MCHccard *card) {
 	_hcStack = stack;
 	_hcCard = card;
 	_hcDirty = card != nullptr;
-	if (card) {
+	if (card)
 		_nextMovie.movie.clear(); // showing a card supersedes a queued movie
-		_soundManager->stopSound(); // ...and silences the movie it replaces
-	}
 }
 
 bool Window::setNextMovie(Common::String &movieFilenameRaw) {

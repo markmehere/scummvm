@@ -1,0 +1,822 @@
+/* ScummVM - Graphic Adventure Engine (see COPYRIGHT file in the root of this source tree) */
+
+// Poor-man's HyperCard script interpreter.
+//
+// The real HyperTalk parser is not game-ready, so a handler body is run
+// line by line against a small variable system instead of being parsed:
+//
+//   global A, B        declare globals (persist across handlers/cards)
+//   put <expr> into V  V := quoted string | empty | number | word |
+//                      another variable's value | literal multi-word text
+//   add/subtract N to V,  add/subtract N to last word of V
+//   if V is [not] <expr> then ... else ... end if   (nested, evaluated)
+//   play <sound>       stop / MUSIC / a stack sound, see hc_sound.cpp.
+//                      Only the first named play in a handler run sounds
+//                      (later plays skipped until a "play stop"), but
+//                      execution always continues: a sound must not block
+//                      a following "go to", nor be stopped by one
+//   go to card id <expr> [of stack "NAME"],  go to this card
+//
+// Bare words that name a variable substitute its current value in
+// play/go to/if expressions; quoted strings are literal. Fallback: the
+// first non-empty put of each variable anywhere in the handler body is
+// prescanned, and used when the variable itself is still empty at the
+// point of use (so "go to card id nextCard" still works when the branch
+// that would have set nextCard was not taken). A goto shows the target
+// card, runs its onIdle once (depth-capped), and halts the dispatch.
+
+#include <cctype>
+#include <cstring>
+
+#include "common/debug.h"
+#include "director/director.h" // g_director: _hcStacks lookup, showHCCard()
+#include "hc_actions.h" // hc_on_idle(), run by gotoShowCard()
+#include "hc_mock_parser.h"
+#include "hc_sound.h"
+#include "hc/hcnb.h"
+
+namespace Director {
+
+namespace {
+
+bool isWordChar(char c) {
+	return isalnum((unsigned char)c) != 0 || c == '_';
+}
+
+bool isTokenChar(char c) {
+	return isWordChar(c) || c == '.' || c == '-';
+}
+
+// The first word of the line starting at lineStart, as [wordStart,wordEnd).
+void firstWord(const char *lineStart, const char **wordStart, const char **wordEnd) {
+	const char *p = lineStart;
+	while (*p == ' ' || *p == '\t')
+		++p;
+	*wordStart = p;
+	while (isWordChar(*p))
+		++p;
+	*wordEnd = p;
+}
+
+bool wordEquals(const char *start, const char *end, const char *word) {
+	size_t len = strlen(word);
+	if ((size_t)(end - start) != len)
+		return false;
+	for (size_t i = 0; i < len; ++i)
+		if (tolower((unsigned char)start[i]) != word[i])
+			return false;
+	return true;
+}
+
+// Does this line end with whole word "then" (so an "if" opens a block)?
+bool lastWordIsThen(const char *lineStart, const char *lineEnd) {
+	const char *end = lineEnd;
+	while (end > lineStart && (end[-1] == ' ' || end[-1] == '\t' || end[-1] == '\r'))
+		--end;
+	const char *w = end - 4;
+	if (w < lineStart)
+		return false;
+	const char *thenWord = "then";
+	for (int i = 0; i < 4; ++i)
+		if (tolower((unsigned char)w[i]) != thenWord[i])
+			return false;
+	return w == lineStart || !isWordChar(w[-1]);
+}
+
+// Find handler `name` (e.g. "idle", "mouseup") in a HyperTalk script:
+// a line whose first word is "on" and second word is the name, both
+// case-insensitive. Returns the body up to the matching "end" line,
+// counting block openers ("if ... then" at line end, "repeat", "while",
+// "try", nested "on") like the dump's indenter does. False when absent.
+bool extractHandler(const char *script, const char *name, Common::String &body) {
+	if (!script)
+		return false;
+	const char *p = script;
+	bool inHandler = false;
+	int depth = 0;
+	body.clear();
+	while (*p) {
+		const char *lineStart = p;
+		while (*p && *p != '\n')
+			++p;
+		const char *lineEnd = p;
+		if (*p == '\n')
+			++p;
+
+		const char *w1s, *w1e, *w2s, *w2e;
+		firstWord(lineStart, &w1s, &w1e);
+		if (!inHandler) {
+			if (wordEquals(w1s, w1e, "on")) {
+				const char *rest = w1e;
+				while (*rest == ' ' || *rest == '\t')
+					++rest;
+				w2s = rest;
+				while (isWordChar(*rest))
+					++rest;
+				w2e = rest;
+				if (wordEquals(w2s, w2e, name)) {
+					inHandler = true;
+					depth = 1; // the handler itself
+				}
+			}
+			continue;
+		}
+
+		if (wordEquals(w1s, w1e, "end")) {
+			if (--depth == 0)
+				return true;
+		} else if (wordEquals(w1s, w1e, "on") ||
+		           (wordEquals(w1s, w1e, "if") && lastWordIsThen(lineStart, lineEnd)) ||
+		           wordEquals(w1s, w1e, "repeat") || wordEquals(w1s, w1e, "while") ||
+		           wordEquals(w1s, w1e, "try")) {
+			++depth;
+		}
+		body += Common::String(lineStart, (uint32)(lineEnd - lineStart));
+		body += '\n';
+	}
+	return inHandler; // unterminated handler: use what was collected
+}
+
+// Print a whole script to the debug console, re-indented two spaces
+// per level (block openers as in the dump's writeIndentedScript(),
+// whose copy is file-local there and writes to FILE*, so this is a
+// second copy; the dump one dies with the dump files).
+void debugPrintScript(const char *label, const char *script) {
+	if (!script || !*script)
+		return;
+	Common::String out;
+	int level = 0;
+	const char *p = script;
+	while (*p) {
+		const char *start = p;
+		while (*p && *p != '\n' && *p != '\r')
+			++p;
+		const char *end = p;
+		if (*p == '\r' && p[1] == '\n')
+			p += 2;
+		else if (*p)
+			++p;
+		while (start < end && isspace((unsigned char)*start))
+			++start;
+		while (end > start && isspace((unsigned char)end[-1]))
+			--end;
+		if (start == end) {
+			out += '\n';
+			continue;
+		}
+		const char *w1s, *w1e;
+		firstWord(start, &w1s, &w1e);
+		const bool isEnd = wordEquals(w1s, w1e, "end");
+		const bool isElse = wordEquals(w1s, w1e, "else");
+		if ((isEnd || isElse) && level > 0)
+			--level;
+		for (int i = 0; i < level; ++i)
+			out += "  ";
+		out += Common::String(start, (uint32)(end - start));
+		out += '\n';
+		if (isElse)
+			++level;
+		else if (wordEquals(w1s, w1e, "on") ||
+		         (wordEquals(w1s, w1e, "if") && lastWordIsThen(start, end)) ||
+		         wordEquals(w1s, w1e, "repeat") || wordEquals(w1s, w1e, "while") ||
+		         wordEquals(w1s, w1e, "try"))
+			++level;
+	}
+	debug("osmo hc script (%s):\n%s", label, out.c_str());
+}
+
+// Read one token at *p (skipping spaces/tabs): a quoted string ("" inside
+// is an escaped quote, as in HyperTalk) or a bare token of letters,
+// digits, '_', '.', '-'. Advances *p past the token.
+bool parseToken(const char **p, Common::String &token, bool &quoted) {
+	const char *s = *p;
+	while (*s == ' ' || *s == '\t' || *s == '\r')
+		++s;
+	token.clear();
+	quoted = false;
+	if (*s == '\0')
+		return false;
+	if (*s == '"') {
+		quoted = true;
+		++s;
+		while (*s) {
+			if (*s == '"') {
+				if (s[1] == '"') {
+					token += '"';
+					s += 2;
+					continue;
+				}
+				++s;
+				break;
+			}
+			token += *s++;
+		}
+	} else {
+		while (isTokenChar(*s))
+			token += *s++;
+		if (token.empty())
+			return false;
+	}
+	*p = s;
+	return true;
+}
+
+bool isAllDigits(const Common::String &s) {
+	if (s.empty())
+		return false;
+	for (uint i = 0; i < s.size(); ++i)
+		if (!isdigit((unsigned char)s[i]))
+			return false;
+	return true;
+}
+
+bool parseIntStrict(const Common::String &s, int &value) {
+	if (s.empty())
+		return false;
+	uint i = 0;
+	bool neg = false;
+	if (s[i] == '-') {
+		neg = true;
+		++i;
+	}
+	if (i >= s.size())
+		return false;
+	int v = 0;
+	for (; i < s.size(); ++i) {
+		if (!isdigit((unsigned char)s[i]))
+			return false;
+		v = v * 10 + (s[i] - '0');
+	}
+	value = neg ? -v : v;
+	return true;
+}
+
+MCHccard *findCardById(MCHcstak *stack, uint32 id) {
+	if (!stack || !stack->hccards)
+		return nullptr;
+	MCHccard *first = stack->hccards;
+	MCHccard *card = first;
+	do {
+		if (card->id == id)
+			return card;
+		card = card->next();
+	} while (card && card != first);
+	return nullptr;
+}
+
+// A Finder copy ("Copy of CO.Hard Disk") is the same stack, whichever
+// side carries the prefix: the file may be named for the copy while
+// the stack's internal name is the original, or vice versa.
+Common::String stripCopyPrefix(const Common::String &s) {
+	if (s.size() > 8 && s.substr(0, 8).equalsIgnoreCase("Copy of "))
+		return s.substr(8);
+	return s;
+}
+
+// Stack names as stored may carry a path; scripts name stacks bare
+// ("CO.1"), so match the full name or its base name.
+bool stackNameMatches(const char *stackName, const Common::String &wanted) {
+	if (!stackName)
+		return false;
+	if (Common::String(stackName).equalsIgnoreCase(wanted))
+		return true;
+	const char *base = stackName;
+	for (const char *p = stackName; *p; ++p)
+		if (*p == '/' || *p == '\\' || *p == ':')
+			base = p + 1;
+	if (Common::String(base).equalsIgnoreCase(wanted))
+		return true;
+	return stripCopyPrefix(Common::String(base)).equalsIgnoreCase(stripCopyPrefix(wanted));
+}
+
+MCHcstak *findStackByName(const Common::String &name) {
+	warning("osmo findStackByName: searching for '%s' among %u stack(s):", name.c_str(), g_director->_hcStacks.size());
+	for (uint i = 0; i < g_director->_hcStacks.size(); ++i)
+		warning("osmo findStackByName:   [%u] '%s'", i, g_director->_hcStacks[i]->name ? g_director->_hcStacks[i]->name : "(null)");
+	for (uint i = 0; i < g_director->_hcStacks.size(); ++i)
+		if (stackNameMatches(g_director->_hcStacks[i]->name, name)) {
+			warning("osmo findStackByName: matched [%u] '%s'", i, g_director->_hcStacks[i]->name);
+			return g_director->_hcStacks[i];
+		}
+	// Lower priority: a Finder copy of the stack file imports under
+	// the name "Copy of CO.Hard Disk"; it is still that stack.
+	for (uint i = 0; i < g_director->_hcStacks.size(); ++i)
+		if (stackNameMatches(g_director->_hcStacks[i]->name, Common::String("Copy of ") + name)) {
+			warning("osmo findStackByName: matched [%u] '%s' as copy of '%s'", i, g_director->_hcStacks[i]->name, name.c_str());
+			return g_director->_hcStacks[i];
+		}
+	warning("osmo findStackByName: no stack matches '%s'", name.c_str());
+	return nullptr;
+}
+
+// A goto target's onIdle may itself goto, and so on: cap the chain so a
+// card pair bouncing between each other cannot recurse forever.
+int gotoDepth = 0;
+const int kMaxGotoDepth = 8;
+
+// ---- the variable system -------------------------------------------------
+
+// Globals outlive handlers and cards, as in HyperCard. Keys are
+// lowercased names (HyperTalk is case-insensitive outside quotes).
+Common::HashMap<Common::String, Common::String> gMockGlobals;
+
+Common::String lowerCopy(const Common::String &s) {
+	Common::String r = s;
+	for (uint i = 0; i < r.size(); ++i)
+		r.setChar((char)tolower((unsigned char)r[i]), i);
+	return r;
+}
+
+struct MockVars {
+	Common::HashMap<Common::String, Common::String> locals;
+	Common::HashMap<Common::String, bool> globalNames;
+	Common::HashMap<Common::String, Common::String> firstPut; // prescanned fallback
+};
+
+bool varExists(MockVars &vars, const Common::String &name) {
+	Common::String key = lowerCopy(name);
+	return vars.locals.contains(key) || gMockGlobals.contains(key);
+}
+
+// Current value, "" when unset. A name declared global in this handler
+// reads/writes the global store.
+Common::String varValue(MockVars &vars, const Common::String &name) {
+	Common::String key = lowerCopy(name);
+	if (vars.globalNames.contains(key))
+		return gMockGlobals.getValOrDefault(key, Common::String(""));
+	if (vars.locals.contains(key))
+		return vars.locals[key];
+	return gMockGlobals.getValOrDefault(key, Common::String(""));
+}
+
+void putVar(MockVars &vars, const Common::String &name, const Common::String &value) {
+	Common::String key = lowerCopy(name);
+	if (vars.globalNames.contains(key))
+		gMockGlobals[key] = value;
+	else
+		vars.locals[key] = value;
+}
+
+// Resolve a token used as a value: quoted is literal; bare "empty" is
+// ""; a bare word naming a set variable substitutes its (non-empty)
+// value, falling back to the prescanned first non-empty put of it; any
+// other bare word is literal text.
+Common::String resolveToken(MockVars &vars, const Common::String &tok, bool quoted) {
+	if (quoted)
+		return tok;
+	if (tok.equalsIgnoreCase("empty"))
+		return Common::String("");
+	Common::String key = lowerCopy(tok);
+	Common::String value = varValue(vars, tok);
+	if (!value.empty())
+		return value;
+	if (vars.firstPut.contains(key))
+		return vars.firstPut[key];
+	if (varExists(vars, tok))
+		return value; // declared/set but empty
+	return tok;
+}
+
+// Trimmed [start,end) of a line, as a fresh string.
+Common::String trimmedLine(const char *start, const char *end) {
+	while (start < end && isspace((unsigned char)*start))
+		++start;
+	while (end > start && isspace((unsigned char)end[-1]))
+		--end;
+	return Common::String(start, (uint32)(end - start));
+}
+
+// Parse a put line: "put <expr> into <var>". On success varNameOut is
+// the target word and valuePartOut the raw (still unresolved) value
+// text before "into", found outside quoted strings.
+bool parsePutLine(const Common::String &line, Common::String &valuePartOut, Common::String &varNameOut) {
+	const char *p = line.c_str();
+	const char *w1s, *w1e;
+	firstWord(p, &w1s, &w1e);
+	const char *rest = w1e;
+	bool inQuote = false;
+	for (const char *s = rest; *s; ++s) {
+		if (*s == '"')
+			inQuote = !inQuote;
+		if (!inQuote && (s[0] == ' ' || s[0] == '\t') &&
+		    tolower((unsigned char)s[1]) == 'i' && tolower((unsigned char)s[2]) == 'n' &&
+		    tolower((unsigned char)s[3]) == 't' && tolower((unsigned char)s[4]) == 'o' &&
+		    (s[5] == ' ' || s[5] == '\t')) {
+			valuePartOut = trimmedLine(rest, s);
+			const char *v = s + 5;
+			const char *vs, *ve;
+			firstWord(v, &vs, &ve);
+			varNameOut = Common::String(vs, (uint32)(ve - vs));
+			return !varNameOut.empty();
+		}
+	}
+	return false;
+}
+
+// Resolve a put's raw value text: a lone quoted string, a lone token
+// (variable substitution / empty / literal), or literal multi-word text.
+Common::String resolvePutValue(MockVars &vars, const Common::String &valuePart) {
+	const char *p = valuePart.c_str();
+	Common::String tok;
+	bool quoted = false;
+	const char *save = p;
+	if (parseToken(&p, tok, quoted)) {
+		// Anything left after the token makes it multi-word literal text
+		// (unless the token was quoted and nothing follows).
+		const char *q = p;
+		while (*q == ' ' || *q == '\t')
+			++q;
+		if (*q == '\0')
+			return resolveToken(vars, tok, quoted);
+	}
+	(void)save;
+	return valuePart;
+}
+
+// Prescan: first non-empty literal put of each variable in the body,
+// regardless of if/else nesting (used only as a fallback, see header).
+void prescanFirstPuts(const Common::String &body, MockVars &vars) {
+	const char *p = body.c_str();
+	while (*p) {
+		const char *lineStart = p;
+		while (*p && *p != '\n')
+			++p;
+		const char *lineEnd = p;
+		if (*p == '\n')
+			++p;
+		Common::String line = trimmedLine(lineStart, lineEnd);
+		const char *w1s, *w1e;
+		firstWord(line.c_str(), &w1s, &w1e);
+		if (!wordEquals(w1s, w1e, "put"))
+			continue;
+		Common::String valuePart, varName;
+		if (!parsePutLine(line, valuePart, varName))
+			continue;
+		Common::String literal;
+		const char *vp = valuePart.c_str();
+		bool quoted = false;
+		Common::String tok;
+		if (parseToken(&vp, tok, quoted)) {
+			const char *q = vp;
+			while (*q == ' ' || *q == '\t')
+				++q;
+			if (*q == '\0' && quoted)
+				literal = tok;
+		}
+		if (literal.empty() && !quoted) {
+			// Bare multi-word or single word: take the trimmed text
+			// itself, unless it is the empty keyword.
+			if (!valuePart.equalsIgnoreCase("empty"))
+				literal = valuePart;
+		}
+		Common::String key = lowerCopy(varName);
+		if (!literal.empty() && !vars.firstPut.contains(key))
+			vars.firstPut[key] = literal;
+	}
+}
+
+// Evaluate `if <var> is [not] <value>`: the variable's raw current
+// value (no first-put fallback: "if MUSIC is empty" must be honest),
+// compared case-insensitively, numerically when both sides are ints.
+bool evalCondition(MockVars &vars, const char *line, const char *sourceDesc) {
+	const char *p = line;
+	const char *w1s, *w1e;
+	firstWord(p, &w1s, &w1e);
+	p = w1e;
+	Common::String varTok, kwTok, valTok;
+	bool quoted = false;
+	if (!parseToken(&p, varTok, quoted) || !parseToken(&p, kwTok, quoted) ||
+	    !kwTok.equalsIgnoreCase("is")) {
+		debug("osmo hc mock: %s: unsupported if condition '%s'", sourceDesc, line);
+		return false;
+	}
+	bool neg = false;
+	if (!parseToken(&p, valTok, quoted))
+		return false;
+	if (valTok.equalsIgnoreCase("not") && !quoted) {
+		neg = true;
+		if (!parseToken(&p, valTok, quoted))
+			return false;
+	}
+	Common::String left = varValue(vars, varTok);
+	bool result;
+	if (!quoted && valTok.equalsIgnoreCase("empty")) {
+		result = left.empty();
+	} else {
+		Common::String right = resolveToken(vars, valTok, quoted);
+		int li, ri;
+		if (parseIntStrict(left, li) && parseIntStrict(right, ri))
+			result = li == ri;
+		else
+			result = left.equalsIgnoreCase(right);
+	}
+	return neg ? !result : result;
+}
+
+const char *const kKnownVerbs[] = {
+	"show", "hide", "visual", "wait", "answer", "ask", "beep",
+	"exit", "return", "do", "send", "unlock", "lock", "pop", "push",
+	"next", "prev", "previous", "first", "last", "type",
+	"set", "playmovie", "resetcd",
+};
+
+struct IfFrame {
+	bool parentActive;
+	bool condTrue;
+	bool inElse;
+};
+
+// Show a card reached by goto and run its onIdle once (depth-capped).
+void gotoShowCard(MCHcstak *stack, MCHccard *card, const char *sourceDesc) {
+	if (gotoDepth >= kMaxGotoDepth) {
+		warning("osmo hc mock: %s: goto chain too deep, onIdle skipped on card %u", sourceDesc, card ? card->id : 0);
+		return;
+	}
+	g_director->showHCCard(stack, card);
+	++gotoDepth;
+	hc_on_idle(stack, card);
+	--gotoDepth;
+}
+
+// Run a handler body line by line (see file header). Returns true when
+// execution must halt entirely: a "go to" (successful or not) ends the
+// dispatch, so no further handler runs after the switch.
+bool mockRunScript(MCHcstak *stack, MCHccard *card, const Common::String &body, const char *sourceDesc) {
+	MockVars vars;
+	prescanFirstPuts(body, vars);
+	bool playedSound = false; // one named play per handler run (until play stop)
+	Common::Array<IfFrame> frames;
+
+	const char *p = body.c_str();
+	while (*p) {
+		const char *lineStart = p;
+		while (*p && *p != '\n')
+			++p;
+		const char *lineEnd = p;
+		if (*p == '\n')
+			++p;
+		Common::String line = trimmedLine(lineStart, lineEnd);
+		if (line.empty())
+			continue;
+		const char *lp = line.c_str();
+		const char *w1s, *w1e;
+		firstWord(lp, &w1s, &w1e);
+
+		// Block structure first, whatever the branch state.
+		if (wordEquals(w1s, w1e, "end")) {
+			const char *rest = w1e;
+			while (*rest == ' ' || *rest == '\t')
+				++rest;
+			const char *w2s, *w2e;
+			firstWord(rest, &w2s, &w2e);
+			if (wordEquals(w2s, w2e, "if") && !frames.empty())
+				frames.pop_back();
+			continue;
+		}
+		if (wordEquals(w1s, w1e, "else")) {
+			if (!frames.empty())
+				frames.back().inElse = true;
+			continue;
+		}
+		if (wordEquals(w1s, w1e, "if")) {
+			bool parentActive = true;
+			for (uint i = 0; i < frames.size(); ++i) {
+				bool branchActive = frames[i].inElse ? !frames[i].condTrue : frames[i].condTrue;
+				if (!frames[i].parentActive || !branchActive)
+					parentActive = false;
+			}
+			IfFrame frame;
+			frame.parentActive = parentActive;
+			frame.inElse = false;
+			frame.condTrue = parentActive && evalCondition(vars, lp, sourceDesc);
+			frames.push_back(frame);
+			continue;
+		}
+
+		bool active = true;
+		for (uint i = 0; i < frames.size(); ++i) {
+			bool branchActive = frames[i].inElse ? !frames[i].condTrue : frames[i].condTrue;
+			if (!frames[i].parentActive || !branchActive)
+				active = false;
+		}
+		if (!active)
+			continue;
+
+		// Trailing -- comments are not stripped; the token parsers below
+		// simply stop before them in the statements we handle.
+
+		if (wordEquals(w1s, w1e, "global")) {
+			const char *q = w1e;
+			Common::String name;
+			bool quoted = false;
+			while (*q) {
+				while (*q == ' ' || *q == '\t' || *q == ',')
+					++q;
+				if (!*q)
+					break;
+				if (!parseToken(&q, name, quoted))
+					break;
+				Common::String key = lowerCopy(name);
+				vars.globalNames[key] = true;
+				if (!gMockGlobals.contains(key))
+					gMockGlobals[key] = Common::String("");
+			}
+			continue;
+		}
+
+		if (wordEquals(w1s, w1e, "put")) {
+			Common::String valuePart, varName;
+			if (parsePutLine(line, valuePart, varName)) {
+				Common::String value = resolvePutValue(vars, valuePart);
+				putVar(vars, varName, value);
+				debug("osmo hc mock: %s: put %s into %s", sourceDesc, value.c_str(), varName.c_str());
+			}
+			continue;
+		}
+
+		if (wordEquals(w1s, w1e, "add") || wordEquals(w1s, w1e, "subtract")) {
+			const bool subtract = wordEquals(w1s, w1e, "subtract");
+			const char *q = w1e;
+			Common::String numTok, kwTok, varTok;
+			bool quoted = false;
+			int delta = 0;
+			if (!parseToken(&q, numTok, quoted) || !parseIntStrict(numTok, delta) ||
+			    !parseToken(&q, kwTok, quoted) || !kwTok.equalsIgnoreCase("to"))
+				continue;
+			if (subtract)
+				delta = -delta;
+			// Optional "last word of" before the variable name.
+			const char *saveQ = q;
+			Common::String t1, t2, t3;
+			bool q1 = false, q2 = false, q3 = false;
+			bool lastWord = false;
+			if (parseToken(&q, t1, q1) && t1.equalsIgnoreCase("last") &&
+			    parseToken(&q, t2, q2) && t2.equalsIgnoreCase("word") &&
+			    parseToken(&q, t3, q3) && t3.equalsIgnoreCase("of") &&
+			    parseToken(&q, varTok, quoted)) {
+				lastWord = true;
+			} else {
+				q = saveQ;
+				if (!parseToken(&q, varTok, quoted))
+					continue;
+			}
+			Common::String current = varValue(vars, varTok);
+			Common::String updated;
+			if (lastWord) {
+				// Increment/decrement the last whitespace-separated word
+				// (numeric), keeping any prefix ("Interlude 0" -> "Interlude 1").
+				int split = -1;
+				for (int i = (int)current.size() - 1; i >= 0; --i) {
+					if (current[i] == ' ' || current[i] == '\t') {
+						split = i;
+						break;
+					}
+				}
+				Common::String last = split >= 0 ? Common::String(current.c_str() + split + 1) : current;
+				int lastNum = 0;
+				if (!parseIntStrict(last, lastNum))
+					continue;
+				updated = split >= 0 ? Common::String(current.c_str(), (uint32)split + 1) : Common::String("");
+				updated += Common::String::format("%d", lastNum + delta);
+			} else {
+				int curNum = 0;
+				parseIntStrict(current, curNum);
+				updated = Common::String::format("%d", curNum + delta);
+			}
+			putVar(vars, varTok, updated);
+			debug("osmo hc mock: %s: %s %d -> %s", sourceDesc, varTok.c_str(), delta, updated.c_str());
+			continue;
+		}
+
+		if (wordEquals(w1s, w1e, "play")) {
+			const char *q = w1e;
+			Common::String tok;
+			bool quoted = false;
+			if (!parseToken(&q, tok, quoted))
+				continue;
+			Common::String resolved = resolveToken(vars, tok, quoted);
+			if (resolved.equalsIgnoreCase("stop")) {
+				debug("osmo hc mock: %s: play stop", sourceDesc);
+				hc_stop_sound();
+				playedSound = false; // a later named play may sound again
+				continue;
+			}
+			if (resolved.empty() || resolved.equalsIgnoreCase("MUSIC")) {
+				// No music faked: an unset MUSIC (or empty) plays nothing,
+				// but execution continues (a following go to must still run).
+				debug("osmo hc mock: %s: play %s ignored (no sound named, MUSIC not faked)",
+				      sourceDesc, tok.c_str());
+				continue;
+			}
+			if (playedSound) {
+				debug("osmo hc mock: %s: play '%s' skipped (a sound already played in this handler)", sourceDesc, resolved.c_str());
+				continue;
+			}
+			if (hc_play_sound_named(stack, resolved)) {
+				debug("osmo hc mock: %s: played sound '%s'", sourceDesc, resolved.c_str());
+				playedSound = true;
+				continue; // execution continues: a following go to must still run
+			}
+			debug("osmo hc mock: %s: play '%s' found no such sound, continuing", sourceDesc, resolved.c_str());
+			continue;
+		}
+
+		if (wordEquals(w1s, w1e, "go") || wordEquals(w1s, w1e, "goto")) {
+			const char *q = w1e;
+			Common::String tok;
+			bool quoted = false;
+			if (wordEquals(w1s, w1e, "go")) {
+				if (!parseToken(&q, tok, quoted) || !tok.equalsIgnoreCase("to"))
+					continue; // some other "go ..." phrase
+			}
+			const char *saveQ = q;
+			if (!parseToken(&q, tok, quoted))
+				continue;
+			if (tok.equalsIgnoreCase("this")) {
+				Common::String tok2;
+				bool q2 = false;
+				if (parseToken(&q, tok2, q2) && tok2.equalsIgnoreCase("card")) {
+					debug("osmo hc mock: %s: go to this card (%u)", sourceDesc, card ? card->id : 0);
+					gotoShowCard(stack, card, sourceDesc);
+					return true;
+				}
+				continue;
+			}
+			if (!tok.equalsIgnoreCase("card")) {
+				debug("osmo hc mock: %s: 'go to %s' not implemented (only card id / this card)", sourceDesc, tok.c_str());
+				continue;
+			}
+			if (!parseToken(&q, tok, quoted) || !tok.equalsIgnoreCase("id")) {
+				debug("osmo hc mock: %s: 'go to card %s' not implemented (only card id)", sourceDesc, tok.c_str());
+				continue;
+			}
+			if (!parseToken(&q, tok, quoted)) {
+				debug("osmo hc mock: %s: go to card id: missing id", sourceDesc);
+				continue;
+			}
+			Common::String idText = resolveToken(vars, tok, quoted);
+			if (!isAllDigits(idText)) {
+				debug("osmo hc mock: %s: go to card id %s is not a card id number", sourceDesc, idText.c_str());
+				continue;
+			}
+			uint32 cardId = 0;
+			for (uint i = 0; i < idText.size(); ++i)
+				cardId = cardId * 10 + (uint32)(idText[i] - '0');
+			(void)saveQ;
+
+			MCHcstak *targetStack = stack; // no "of": the active stack
+			Common::String stackName;
+			Common::String maybeOf;
+			bool maybeQuoted = false;
+			if (parseToken(&q, maybeOf, maybeQuoted) && maybeOf.equalsIgnoreCase("of")) {
+				if (!parseToken(&q, tok, quoted) || !tok.equalsIgnoreCase("stack")) {
+					warning("osmo hc mock: %s: go to card id %u of %s: expected 'stack'", sourceDesc, cardId, tok.c_str());
+					return true;
+				}
+				if (!parseToken(&q, stackName, quoted)) {
+					warning("osmo hc mock: %s: go to card id %u of stack: missing stack name", sourceDesc, cardId);
+					return true;
+				}
+				targetStack = findStackByName(stackName);
+				if (!targetStack) {
+					warning("osmo hc mock: %s: go to card id %u of stack '%s': no such stack", sourceDesc, cardId, stackName.c_str());
+					return true;
+				}
+			}
+
+			MCHccard *targetCard = findCardById(targetStack, cardId);
+			if (!targetCard) {
+				warning("osmo hc mock: %s: go to card id %u: no such card in stack '%s'", sourceDesc, cardId,
+				        targetStack->name ? targetStack->name : "(noname)");
+				return true;
+			}
+			debug("osmo hc mock: %s: go to card id %u%s%s", sourceDesc, cardId,
+			      stackName.empty() ? "" : " of stack ", stackName.c_str());
+			gotoShowCard(targetStack, targetCard, sourceDesc);
+			return true; // halt: nothing continues after the switch
+		}
+
+		for (uint i = 0; i < sizeof(kKnownVerbs) / sizeof(kKnownVerbs[0]); ++i) {
+			if (wordEquals(w1s, w1e, kKnownVerbs[i])) {
+				debug("osmo hc mock: %s: verb '%s' not implemented yet", sourceDesc,
+				      Common::String(w1s, (uint32)(w1e - w1s)).c_str());
+				break;
+			}
+		}
+	}
+	return false;
+}
+
+} // End of anonymous namespace
+
+bool hc_mock_run_handler(MCHcstak *stack, MCHccard *card, const char *script, const char *handler, const char *label) {
+	Common::String body;
+	if (!extractHandler(script, handler, body))
+		return false;
+	debug("osmo hc: %s on %s (card %u)", label, handler, card ? card->id : 0);
+	debugPrintScript(label, script); // full owner script, indented (debug burst aid)
+	Common::String sourceDesc = Common::String::format("%s on%s", label, handler);
+	return mockRunScript(stack, card, body, sourceDesc.c_str());
+}
+
+} // End of namespace Director

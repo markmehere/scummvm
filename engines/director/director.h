@@ -30,7 +30,7 @@
 #include "director/types.h"
 #include "director/util.h"
 #include "director/detection.h"
-#include "director/hc_stack_dump.h" // HCInterestingCard, for _hcCards below
+#include "director/hc_stack_dump.h" // HCInterestingCard, for _hcInterestingCards below
 
 #define GAMEOPTION_GAMMA_CORRECTION GUIO_GAMEOPTIONS1
 #define GAMEOPTION_TRUE_COLOR GUIO_GAMEOPTIONS2
@@ -257,8 +257,26 @@ public:
 	// (see hc_populate_interesting()), stepped through on a right click or
 	// when a movie ends. The cards/stacks are borrowed, not owned here;
 	// run() owns the stacks.
-	Common::Array<HCInterestingCard> _hcCards;
+	Common::Array<HCInterestingCard> _hcInterestingCards;
+	// Every imported HC stack, owned by run(): lets "go to card id N of
+	// stack NAME" resolve stacks that contributed no interesting cards.
+	Common::Array<MCHcstak *> _hcStacks;
+	// Index of the last interesting card reached by browseAdvance(). Only
+	// advancing moves it: showing any other card (left-click "go to"
+	// navigation, interesting or not) leaves it where it was, so the next
+	// advance continues from the last browse position -- reloading the
+	// current card if it happens to be the next interesting one.
 	int _browseIndex = -1;
+	// The card currently showing, interesting or not (borrowed, like the
+	// interesting list). _browseIndex does not describe this card unless
+	// it was reached by advancing.
+	MCHcstak *_activeStack = nullptr;
+	MCHccard *_activeCard = nullptr;
+	// Show any card on the stage (sets _activeStack/_activeCard). Stops no
+	// sound: a script "go to" must let a just-started sound survive the
+	// switch (browseAdvance stops sound itself, before calling this).
+	// Does not run onIdle and does not move _browseIndex: callers decide both.
+	void showHCCard(MCHcstak *stack, MCHccard *card);
 	// Set by processEvents() on EVENT_RBUTTONDOWN; consumed by browseAdvance().
 	bool _rightButtonDown = false;
 	// Set by run() when step() reports the movie ended; consumed likewise.
@@ -267,6 +285,8 @@ public:
 	// re-entrant processEvents() calls (e.g. Lingo hooks), which would
 	// otherwise advance/loading the next movie mid-step.
 	bool _inStep = false;
+	// Right-click/movie-end advance through _hcInterestingCards, starting
+	// from _browseIndex (see above), then runs onIdle once on the card shown.
 	void browseAdvance();
 	void processEventQUIT();
 	int getMacTicks();
