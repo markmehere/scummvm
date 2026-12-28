@@ -30,6 +30,7 @@
 #include "director/types.h"
 #include "director/util.h"
 #include "director/detection.h"
+#include "director/hc_stack_dump.h" // HCInterestingCard, for _hcCards below
 
 #define GAMEOPTION_GAMMA_CORRECTION GUIO_GAMEOPTIONS1
 #define GAMEOPTION_TRUE_COLOR GUIO_GAMEOPTIONS2
@@ -52,6 +53,7 @@ class ManagedSurface;
 
 // LiveCode-side type, global like its definition in hc/hcnb.h (see window.h).
 class MCHcbmap;
+class MCHccard;
 
 namespace Director {
 
@@ -251,14 +253,14 @@ public:
 	// events.cpp
 	bool pollEvent(Common::Event &event);
 	bool processEvents(bool captureClick = false, bool skipWindowManager = false);
-	// Osmo browsing state (was locals in run()): movies, then HC background
-	// bitmaps, to step through on a click or when a movie ends. The bitmaps
-	// are pointers into the HC stacks, not owned here.
-	Common::Array<Common::String> _browseMovies;
-	Common::Array<MCHcbmap *> _hcBackgroundBitmaps;
+	// Osmo browsing state (was locals in run()): the interesting HC cards
+	// (see hc_populate_interesting()), stepped through on a right click or
+	// when a movie ends. The cards/stacks are borrowed, not owned here;
+	// run() owns the stacks.
+	Common::Array<HCInterestingCard> _hcCards;
 	int _browseIndex = -1;
-	// Set by processEvents() on EVENT_LBUTTONDOWN; consumed by browseAdvance().
-	bool _leftButtonDown = false;
+	// Set by processEvents() on EVENT_RBUTTONDOWN; consumed by browseAdvance().
+	bool _rightButtonDown = false;
 	// Set by run() when step() reports the movie ended; consumed likewise.
 	bool _movieEnded = false;
 	// True while run() is inside step(): defers browseAdvance() out of

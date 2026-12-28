@@ -635,41 +635,52 @@ bool isExcludedStack(const Common::Path &stackPath, uint stackIndex) {
 // Add a card's background bitmap to the collected set, once only. A card
 // with no background (bkgd NULL) or a background with no bitmap (bmap
 // NULL) changes nothing, as do the excluded stacks/backgrounds above.
-void addBackgroundBitmap(Common::Array<MCHcbmap *> &backgrounds, MCHcbkgd *bkgd, MCHcbmap *bmap,
+bool addBackgroundBitmap(Common::Array<MCHcbmap *> &backgrounds, MCHcbkgd *bkgd, MCHcbmap *bmap,
                          bool stackExcluded) {
 	if (stackExcluded || !bkgd || !bmap)
-		return;
+		return false;
 	if (idInList(bkgd->id, kExcludedBkgdIds, sizeof(kExcludedBkgdIds) / sizeof(kExcludedBkgdIds[0])) ||
 	    idInList(bkgd->bmapid, kExcludedBmapIds, sizeof(kExcludedBmapIds) / sizeof(kExcludedBmapIds[0])))
-		return;
+		return false;
 	for (uint i = 0; i < backgrounds.size(); ++i) {
 		if (backgrounds[i] == bmap)
-			return; // already collected (e.g. via another card sharing this background)
+			return false; // already collected (e.g. via another card sharing this background)
 	}
 	backgrounds.push_back(bmap);
+	return true;
 }
 
 } // End of anonymous namespace
 
 void hc_populate_interesting(MCHcstak *stack, const Common::Path &stackPath, uint stackIndex,
-							   Common::Array<MCHcbmap *> &backgroundBitmaps) {
+							   Common::Array<HCInterestingCard> &cards) {
 	if (!stack)
 		return;
-	// Collected background bitmaps skip this whole stack when excluded.
+	// Collected cards skip this whole stack when excluded.
 	const bool stackExcluded = isExcludedStack(stackPath, stackIndex);
+	if (stackExcluded || !stack->hccards)
+		return;
 
-	// ---- cards/: card JSON, its background + background bitmap alongside
-	// it, and the card/background script .txt files ----
-	if (stack->hccards) {
-		MCHccard *first = stack->hccards;
-		MCHccard *card = first;
-		do {
-			MCHcbkgd *bkgd = stack->getbkgd(card->bkgdid);
-			MCHcbmap *bkgdBmap = bkgd ? stack->getbmap(bkgd->bmapid) : NULL;
-			addBackgroundBitmap(backgroundBitmaps, bkgd, bkgdBmap, stackExcluded);
-			card = card->next();
-		} while (card && card != first);
-	}
+	// The first card using each background bitmap is the interesting one;
+	// later cards on the same background add nothing yet (their own
+	// pictures/buttons are not rendered). Deduplication is unchanged from
+	// when the bitmaps themselves were collected: seenBackgrounds only
+	// ever holds this stack's bitmaps, and pointers from another stack
+	// could never have matched anyway.
+	Common::Array<MCHcbmap *> seenBackgrounds;
+	MCHccard *first = stack->hccards;
+	MCHccard *card = first;
+	do {
+		MCHcbkgd *bkgd = stack->getbkgd(card->bkgdid);
+		MCHcbmap *bkgdBmap = bkgd ? stack->getbmap(bkgd->bmapid) : NULL;
+		if (addBackgroundBitmap(seenBackgrounds, bkgd, bkgdBmap, false)) {
+			HCInterestingCard interesting;
+			interesting.stack = stack;
+			interesting.card = card;
+			cards.push_back(interesting);
+		}
+		card = card->next();
+	} while (card && card != first);
 }
 
 uint32 hc_dump_stack_json(MCHcstak *stack, const Common::Path &stackPath, uint stackIndex,

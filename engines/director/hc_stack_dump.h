@@ -27,8 +27,18 @@
 
 class MCHcbmap;
 class MCHcstak;
+class MCHccard;
 
 namespace Director {
+
+// One collected HyperCard card, paired with the stack that owns it: a
+// card alone cannot resolve its background (bkgdid) or its own picture
+// (bmapid), both of which are ids into its stack's lists. Non-owning;
+// the stacks live in DirectorEngine::run() for the whole session.
+struct HCInterestingCard {
+	MCHcstak *stack;
+	MCHccard *card;
+};
 
 // Debug aid only: dump a retained stack's metadata as tab-indented JSON
 // alongside the BMPs from hc_dump_stack_bmaps(), in the same per-stack
@@ -67,8 +77,14 @@ namespace Director {
 uint32 hc_dump_stack_json(MCHcstak *stack, const Common::Path &stackPath, uint stackIndex,
                           Common::Array<MCHcbmap *> &backgroundBitmaps);
 
+// Append this stack's interesting cards to cards: the first card using
+// each of its non-excluded background bitmaps (see addBackgroundBitmap()
+// in hc_stack_dump.cpp, and the exclusions described above). The
+// background bitmaps themselves are no longer collected separately:
+// the card is the browsing unit now, and rendering resolves its
+// background through the stack (hc_render_card()).
 void hc_populate_interesting(MCHcstak *stack, const Common::Path &stackPath, uint stackIndex,
-							   Common::Array<MCHcbmap *> &backgroundBitmaps);
+							   Common::Array<HCInterestingCard> &cards);
 
 } // End of namespace Director
 

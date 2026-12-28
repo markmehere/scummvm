@@ -27,6 +27,7 @@
 
 class MCHcbmap;
 class MCHcstak;
+class MCHccard;
 
 namespace Graphics {
 class ManagedSurface;
@@ -80,17 +81,8 @@ void hc_delete_stack(MCHcstak *stack);
 // Returns the number of files written, as hc_dump_bmaps() does.
 uint32 hc_dump_stack_bmaps(MCHcstak *stack, const Common::Path &stackPath, uint stackIndex);
 
-// Draw one bitmap onto blitTo (top-left, clipped to the surface,
-// unmasked pixels pink). False when the bitmap has no pixels.
-bool hc_render_bmap(MCHcbmap *bmap, Graphics::ManagedSurface *blitTo,
-                    const byte *palette, uint paletteSize);
-
-// Draw the first bitmap of a retained stack onto blitTo (top-left, clipped
-// to the surface, unmasked pixels pink). False when the stack has none.
-// palette/paletteSize (RGB triplets) map colours on 8-bit surfaces, where
-// PixelFormat::RGBToColor() would collapse every colour to one index.
-bool hc_render_first_bmap(MCHcstak *stack, Graphics::ManagedSurface *blitTo,
-                          const byte *palette, uint paletteSize);
+// Drawing bitmaps/cards to a surface lives in hc_render.h, not here:
+// this header is debug-dump only and will go away with its .cpp.
 
 } // End of namespace Director
 

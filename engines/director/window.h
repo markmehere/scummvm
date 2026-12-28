@@ -40,6 +40,7 @@ class MacWindowManager;
 // inside namespace Director below would create a distinct Director::MCHcstak.
 class MCHcbmap;
 class MCHcstak;
+class MCHccard;
 
 namespace Director {
 
@@ -157,15 +158,18 @@ public:
 
 	// HyperCard browsing: while a stack is set (non-owning; Director::run()
 	// owns and deletes the stacks), step()/render() draw its first bitmap
-	// instead of playing the current movie. setNextMovie() clears it.
+	// instead of playing the current movie (setHCCard() below draws a
+	// specific card instead). setNextMovie() clears it.
 	void setHCStack(MCHcstak *stack);
 	MCHcstak *getHCStack() const { return _hcStack; }
 
-	// Same, but showing one collected background bitmap directly (the
-	// browse sequence in Director::run() steps through those now).
-	// Setting either supersedes the other and any queued movie.
-	void setHCBackgroundBitmap(MCHcbmap *bmap);
-	MCHcbmap *getHCBackgroundBitmap() const { return _hcBmap; }
+	// Same, but showing one collected card (the browse sequence in
+	// Director::run() steps through those now): the card and its stack,
+	// since the card's ids resolve only within its stack. Pure Director
+	// windows have neither set and play their movie as usual. Setting
+	// either supersedes the other and any queued movie.
+	void setHCCard(MCHcstak *stack, MCHccard *card);
+	MCHccard *getHCCard() const { return _hcCard; }
 
 	void ensureMovieIsLoaded();
 
@@ -277,8 +281,8 @@ private:
 	bool _isStage;
 	Movie *_currentMovie;
 	MCHcstak *_hcStack;
-	MCHcbmap *_hcBmap;
-	bool _hcStackDirty;
+	MCHccard *_hcCard;
+	bool _hcDirty;
 	Common::String _currentPath;
 	Common::StringArray _movieQueue;
 	int16 _startFrame;

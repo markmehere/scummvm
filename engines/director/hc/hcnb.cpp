@@ -1910,7 +1910,6 @@ void MCHcstak::readresources(const uint8 *p_fork, uint32 p_size)
 						t_pict->id = id;
 						MCValueAssign(t_pict->m_name, *t_name);
 						t_pict->appendto(pictures);
-						debug("%d PICT added", t_pict->id);
 						if (t_skipped != 0)
 						{
 							MCAutoStringRefAsCString t_name_str;
@@ -2235,7 +2234,6 @@ IO_stat MCHcstak::readblocks(const uint8 *p_data, uint32 p_size)
 					newbmap->remove(hcbmaps);
 					delete newbmap;
 				}
-				debug("ADDED BITMAP %d", newbmap->id);
 			}
 			break;
 		case HC_STBL:

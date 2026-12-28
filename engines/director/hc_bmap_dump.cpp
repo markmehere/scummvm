@@ -49,7 +49,7 @@ namespace {
 // Palette indices in the BMPs written below.
 const byte kPixelWhite = 0;
 const byte kPixelBlack = 1;
-const byte kPixelPink = 2; // unmasked (outside the mask, or mask bit clear)
+const byte kPixelPink = 2; // transparent (both planes clear, or white with no mask plane)
 
 // The planes in MCHcbmap pad their rows the way MCHCBitmapStride() in
 // hcnb.cpp does: up to a whole number of 32-bit words.
@@ -131,15 +131,17 @@ bool bmapCanvas(const MCHcbmap *bmap, int32 &left, int32 &top,
 	return width != 0 && height != 0;
 }
 
-// One canvas pixel: opaque where the mask is set (black for data, white
-// for the rest), pink wherever the mask is not; black/white with no mask.
+// One canvas pixel, following MCHcbmap::build() in the full importer:
+// black wherever data is set (even if mask is clear there), white where
+// only mask is set, pink (transparent) where both are clear. With no
+// mask plane, build() uses data itself as the mask, so white is
+// transparent too: black or pink only, never white.
 byte bmapPixel(const MCHcbmap *bmap, bool hasData, bool hasMask, int32 x, int32 y) {
-	if (hasMask) {
-		if (!planeBit(bmap->mask, bmap->mrect, x, y))
-			return kPixelPink;
-		return planeBit(bmap->data, bmap->rect, x, y) ? kPixelBlack : kPixelWhite;
-	}
-	return (hasData && planeBit(bmap->data, bmap->rect, x, y)) ? kPixelBlack : kPixelWhite;
+	if (hasData && planeBit(bmap->data, bmap->rect, x, y))
+		return kPixelBlack;
+	if (hasMask && planeBit(bmap->mask, bmap->mrect, x, y))
+		return kPixelWhite;
+	return kPixelPink;
 }
 
 // Write one bitmap as an 8-bit BMP (bottom-up rows, 4-byte row padding).
@@ -292,75 +294,6 @@ uint32 hc_dump_stack_bmaps(MCHcstak *stack, const Common::Path &stackPath, uint 
 	uint32 written = copies ? dumpBmapsFiltered(copies, stackPath, stackIndex, stack) : 0;
 	hc_free_bmaps(copies);
 	return written;
-}
-
-// Colour of (r,g,b) on blitTo: nearest palette index on 8-bit surfaces,
-// RGBToColor() elsewhere (on CLUT8 it returns 255 for every colour).
-uint32 colourFor(Graphics::ManagedSurface *blitTo, const byte *palette, uint paletteSize,
-                 byte r, byte g, byte b) {
-	if (blitTo->format.bytesPerPixel == 1 && palette && paletteSize) {
-		uint32 best = 0x7fffffff;
-		uint32 bestIdx = 0;
-		for (uint i = 0; i < paletteSize; ++i) {
-			int32 dr = (int32)r - palette[i * 3 + 0];
-			int32 dg = (int32)g - palette[i * 3 + 1];
-			int32 db = (int32)b - palette[i * 3 + 2];
-			uint32 dist = dr * dr + dg * dg + db * db;
-			if (dist < best) {
-				best = dist;
-				bestIdx = i;
-			}
-		}
-		return bestIdx;
-	}
-	return blitTo->format.RGBToColor(r, g, b);
-}
-
-bool hc_render_first_bmap(MCHcstak *stack, Graphics::ManagedSurface *blitTo,
-                          const byte *palette, uint paletteSize) {
-	if (!stack || stack->hcbmaps == NULL)
-		return false;
-	return hc_render_bmap(stack->hcbmaps, blitTo, palette, paletteSize); // first bitmap in the list
-}
-
-bool hc_render_bmap(MCHcbmap *bmap, Graphics::ManagedSurface *blitTo,
-                    const byte *palette, uint paletteSize) {
-	if (!bmap || !blitTo)
-		return false;
-	int32 left, top;
-	uint32 width, height;
-	bool hasData, hasMask;
-	if (!bmapCanvas(bmap, left, top, width, height, hasData, hasMask))
-		return false;
-
-	uint32 white = colourFor(blitTo, palette, paletteSize, 0xff, 0xff, 0xff);
-	uint32 black = colourFor(blitTo, palette, paletteSize, 0, 0, 0);
-	uint32 pink = colourFor(blitTo, palette, paletteSize, 0xff, 0, 0xff);
-	debug("osmo hc render: surface bpp=%d palette=%u colours w=%u b=%u p=%u",
-	      blitTo->format.bytesPerPixel, paletteSize, white, black, pink);
-	blitTo->clear(white);
-
-	uint32 drawW = MIN(width, (uint32)blitTo->w);
-	uint32 drawH = MIN(height, (uint32)blitTo->h);
-	for (uint32 y = 0; y < drawH; ++y) {
-		uint32 runColour = 0;
-		uint32 runStart = 0;
-		for (uint32 x = 0; x < drawW; ++x) {
-			byte pixel = bmapPixel(bmap, hasData, hasMask, left + x, top + y);
-			uint32 colour = pixel == kPixelPink ? pink : (pixel == kPixelBlack ? black : white);
-			if (x == 0) {
-				runColour = colour;
-			} else if (colour != runColour) {
-				blitTo->fillRect(Common::Rect(runStart, y, x, y + 1), runColour);
-				runStart = x;
-				runColour = colour;
-			}
-		}
-		if (drawW > 0)
-			blitTo->fillRect(Common::Rect(runStart, y, drawW, y + 1), runColour);
-	}
-	debug("osmo hc render: bitmap %u (%ux%u) drawn", bmap->id, width, height);
-	return true;
 }
 
 } // End of namespace Director

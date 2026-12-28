@@ -40,8 +40,14 @@
 #include "director/sprite.h"
 #include "director/castmember/castmember.h"
 #include "director/debugger/debugtools.h"
-#include "director/hc_bmap_dump.h"
+#include "director/hc_render.h"
+#include "hc/hcnb.h" // MCHccard completeness for the HC card label below
 #include "graphics/managed_surface.h"
+
+// Osmo/HC debug: stamp "HC card <stack>/<id> bkgd ... bmp ..." in the top-left corner of
+// a shown card, so a broken card can be named in a bug report ("this card
+// has a problem in its rendering"). Set to 0 to hide it.
+#define HC_SHOW_CARD_NUMBER 1
 
 namespace Director {
 
@@ -63,8 +69,8 @@ Window::Window(int id, bool scrollable, bool resizable, bool editable, Graphics:
 
 	_currentMovie = nullptr;
 	_hcStack = nullptr;
-	_hcBmap = nullptr;
-	_hcStackDirty = false;
+	_hcCard = nullptr;
+	_hcDirty = false;
 	_nextMovie.frameI = -1;
 	_newMovieStarted = true;
 	_newMovieFirstDraw = true;
@@ -235,15 +241,29 @@ void Window::renderChannel(Channel *channel, const Common::Rect &rect, Graphics:
 }
 
 bool Window::render(bool forceRedraw, Graphics::ManagedSurface *blitTo) {
-	if (_hcStack || _hcBmap) {
+	if (_hcCard || _hcStack) {
 		if (!blitTo)
 			blitTo = _window->getSurface();
-		if (_hcStackDirty) {
-			if (_hcBmap)
-				hc_render_bmap(_hcBmap, blitTo, _wm->getPalette(), _wm->getPaletteSize());
-			else
+		if (_hcDirty) {
+			if (_hcCard) {
+				hc_render_card(_hcStack, _hcCard, blitTo, _wm->getPalette(), _wm->getPaletteSize());
+#if HC_SHOW_CARD_NUMBER
+				// Same recipe as drawFrameCounter(): console font, black
+				// plate, white text. Top-left, so it stays clear of the
+				// frame counter's top-right corner.
+				const Graphics::Font *font = FontMan.getFontByUsage(Graphics::FontManager::kConsoleFont);
+				if (font) {
+					Common::String msg = Common::String::format("HC card %s/%u bkgd %u bmp %u",
+						(_hcStack && _hcStack->name) ? _hcStack->name : "(noname)",
+						_hcCard->id, _hcCard->bkgdid, _hcCard->bmapid);
+					uint32 width = font->getStringWidth(msg);
+					blitTo->fillRect(Common::Rect(1, 1, 2 + (int)width, font->getFontHeight() + 2), _wm->_colorBlack);
+					font->drawString(blitTo, msg, 2, 3, width, _wm->_colorWhite);
+				}
+#endif
+			} else
 				hc_render_first_bmap(_hcStack, blitTo, _wm->getPalette(), _wm->getPaletteSize());
-			_hcStackDirty = false;
+			_hcDirty = false;
 			_window->markAllDirty();
 			_window->setContentDirty(true);
 		}
@@ -549,28 +569,28 @@ void Window::ensureMovieIsLoaded() {
 
 void Window::setHCStack(MCHcstak *stack) {
 	_hcStack = stack;
-	_hcBmap = nullptr;
-	_hcStackDirty = stack != nullptr;
+	_hcCard = nullptr;
+	_hcDirty = stack != nullptr;
 	if (stack) {
 		_nextMovie.movie.clear(); // showing a stack supersedes a queued movie
 		_soundManager->stopSound(); // ...and silences the movie it replaces
 	}
 }
 
-void Window::setHCBackgroundBitmap(MCHcbmap *bmap) {
-	_hcBmap = bmap;
-	_hcStack = nullptr;
-	_hcStackDirty = bmap != nullptr;
-	if (bmap) {
-		_nextMovie.movie.clear(); // showing a background supersedes a queued movie
+void Window::setHCCard(MCHcstak *stack, MCHccard *card) {
+	_hcStack = stack;
+	_hcCard = card;
+	_hcDirty = card != nullptr;
+	if (card) {
+		_nextMovie.movie.clear(); // showing a card supersedes a queued movie
 		_soundManager->stopSound(); // ...and silences the movie it replaces
 	}
 }
 
 bool Window::setNextMovie(Common::String &movieFilenameRaw) {
 	_hcStack = nullptr;
-	_hcBmap = nullptr;
-	_hcStackDirty = false;
+	_hcCard = nullptr;
+	_hcDirty = false;
 	_fileName = findMoviePath(movieFilenameRaw);
 
 	bool fileExists = false;
@@ -732,7 +752,7 @@ bool Window::loadNextMovie() {
 }
 
 bool Window::step() {
-	if (_hcStack || _hcBmap)
+	if (_hcCard || _hcStack)
 		return render(true); // held until the browse loop advances past it
 
 	// finish last movie

@@ -19,6 +19,8 @@
  *
  */
 
+#include <cstring>
+
 #include "common/config-manager.h"
 #include "common/file.h"
 #include "common/macresman.h"
@@ -1588,6 +1590,10 @@ void Cast::loadExternalSound(Common::SeekableReadStreamEndian &stream) {
 	Common::Path resPath = findPath(str, true, true, false);
 
 	if (resPath.empty()) {
+		if (str.contains("Macromedia Director")) {
+			debugC(1, kDebugLoading, "Cast::loadExternalSound: suppressing not-found warning for player reference [%s]", str.c_str());
+			return;
+		}
 		warning("Cast::loadExternalSound: could not find external sound file %s", str.c_str());
 		return;
 	}

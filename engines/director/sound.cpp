@@ -158,6 +158,7 @@ void DirectorSound::playSound(SoundID soundID, int soundChannel, bool forPuppet)
 	}
 }
 
+
 void DirectorSound::playCastMember(CastMemberID memberID, int soundChannel, bool forPuppet) {
 	if (!assertChannel(soundChannel))
 		return;
@@ -228,7 +229,10 @@ void DirectorSound::playCastMember(CastMemberID memberID, int soundChannel, bool
 				setLastPlayedSound(soundChannel, memberID, stopOnZero);
 			}
 		} else {
-			warning("DirectorSound::playCastMember: couldn't find %s", memberID.asString().c_str());
+			if (!_couldntFindWarned) {
+				warning("DirectorSound::playCastMember: couldn't find %s", memberID.asString().c_str());
+				_couldntFindWarned = true;
+			}
 		}
 	}
 }

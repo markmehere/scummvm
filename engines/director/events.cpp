@@ -33,13 +33,13 @@
 #include "director/director.h"
 #include "director/movie.h"
 #include "director/score.h"
-#include "director/sound.h" // DirectorSound completeness for browseAdvance()
+#include "director/sound.h"
 #include "director/channel.h"
 #include "director/sprite.h"
 #include "director/window.h"
 #include "director/castmember/castmember.h"
 #include "director/debugger/debugtools.h"
-#include "hc/hcnb.h" // MCHcbmap completeness for _hcBackgroundBitmaps
+#include "hc/hcnb.h" // MCHccard completeness for _hcCards entries in browseAdvance()
 
 namespace Director {
 
@@ -61,8 +61,8 @@ bool DirectorEngine::processEvents(bool captureClick, bool skipWindowManager) {
 
 	Common::Event event;
 	while (pollEvent(event)) {
-		if (event.type == Common::EVENT_LBUTTONDOWN)
-			_leftButtonDown = true; // before the DT-ignore continue below, matching run()'s old button-state poll
+		if (event.type == Common::EVENT_RBUTTONDOWN)
+			_rightButtonDown = true; // before the DT-ignore continue below, so ImGui mouse capture cannot swallow a card advance
 
 		if (Director::DT::isMouseInputIgnored()) {
 			if (Common::isMouseEvent(event)) {
@@ -118,12 +118,13 @@ bool DirectorEngine::processEvents(bool captureClick, bool skipWindowManager) {
 		}
 	}
 
-	// Osmo browsing: a fresh click, or a movie that ended last step(), loads
-	// the next candidate. Deferred while inside step() (re-entrant calls from
-	// Lingo hooks only record _leftButtonDown), and skipped on the captureClick
-	// early returns above, so palette/transitions/loads never advance mid-effect.
-	if (!_inStep && !shouldQuit() && (_leftButtonDown || _movieEnded)) {
-		_leftButtonDown = false;
+	// Osmo browsing: a fresh right click, or the intro movie ending last
+	// step(), shows the next card. Deferred while inside step() (re-entrant
+	// calls from Lingo hooks only record _rightButtonDown), and skipped on
+	// the captureClick early returns above, so palette/transitions/loads
+	// never advance mid-effect.
+	if (!_inStep && !shouldQuit() && (_rightButtonDown || _movieEnded)) {
+		_rightButtonDown = false;
 		_movieEnded = false;
 		browseAdvance();
 	}
@@ -132,48 +133,20 @@ bool DirectorEngine::processEvents(bool captureClick, bool skipWindowManager) {
 }
 
 void DirectorEngine::browseAdvance() {
-	if (!_stage)
+	if (!_stage || _hcCards.empty())
 		return;
 
-	// One sequence to step through: the movies, then the collected HC
-	// background bitmaps (shown by the window while one is current).
-	uint browseTotal = _browseMovies.size() + _hcBackgroundBitmaps.size();
-	if (!browseTotal)
-		return;
+	// One sequence to step through: the interesting HC cards, collected by
+	// hc_populate_interesting(). Pure Director movies are no longer
+	// browsed: a window without a card plays its movie as usual.
+	_browseIndex = (_browseIndex + 1) % (int)_hcCards.size();
+	setCurrentWindow(_stage);
+	g_lingo->switchStateFromWindow();
 
-	bool advanced = false;
-
-	for (uint tries = 0; tries < browseTotal && !advanced; ++tries) {
-		_browseIndex = (_browseIndex + 1) % (int)browseTotal;
-		setCurrentWindow(_stage);
-		g_lingo->switchStateFromWindow();
-		if (_browseIndex >= (int)_browseMovies.size()) {
-			uint bkgdIdx = _browseIndex - _browseMovies.size();
-			MCHcbmap *bmap = _hcBackgroundBitmaps[bkgdIdx];
-			_currentWindow->setHCBackgroundBitmap(bmap);
-			debug("osmo browse: background #%d bitmap %u shown", bkgdIdx + 1, bmap ? bmap->id : 0);
-			advanced = true;
-			continue;
-		}
-		// Browsing does not carry sound across movies like a scripted
-		// "go to movie" (changingMovie() would keep a looping sound
-		// playing until the new movie replaces it, which may be never).
-		_currentWindow->getSoundManager()->stopSound();
-		if (!_currentWindow->setNextMovie(_browseMovies[_browseIndex])) {
-			debug("osmo browse: #%d '%s' OUT at load (setNextMovie failed), skipping", _browseIndex + 1, _browseMovies[_browseIndex].c_str());
-			continue;
-		}
-		_currentWindow->ensureMovieIsLoaded();
-		Movie *loadedMovie = _stage->getCurrentMovie();
-		if (!loadedMovie || loadedMovie->getScore()->_playState == kPlayNotStarted) {
-			debug("osmo browse: #%d '%s' OUT at load (did not load as a movie), skipping", _browseIndex + 1, _browseMovies[_browseIndex].c_str());
-			continue;
-		}
-		advanced = true;
-	}
-
-	if (!advanced)
-		debug("osmo browse: nothing playable found in a full wrap (%d tried)", browseTotal);
+	const HCInterestingCard &next = _hcCards[_browseIndex];
+	_currentWindow->setHCCard(next.stack, next.card); // also supersedes any queued movie and stops its sound
+	debug("osmo browse: card #%d id %u (bkgd %u, bmap %u) shown", _browseIndex + 1,
+	      next.card ? next.card->id : 0, next.card ? next.card->bkgdid : 0, next.card ? next.card->bmapid : 0);
 }
 
 void DirectorEngine::processEventQUIT() {

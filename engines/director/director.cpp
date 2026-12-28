@@ -298,9 +298,10 @@ Common::Error DirectorEngine::run() {
 	// Muse ember's initial exploratory changes begin
 	debug("Start movie %s", Common::Path(_gameDescription->desc.filesDescriptions[0].fileName).toString(g_director->_dirSeparator).c_str());
 
-	// osmo: movies in the EXE folder to browse through (click, or when one ends);
-	// _browseMovies/_browseIndex/_hcBackgroundBitmaps are members now, consumed
-	// by browseAdvance() in events.cpp.
+	// osmo: the HC stacks in the EXE folder (the 'CO'-prefixed siblings),
+	// whose interesting cards browseAdvance() in events.cpp steps through
+	// on a right click, or when the intro movie ends. _hcCards/_browseIndex
+	// are members now, consumed there.
 	Common::Array<Common::String> browseExcluded;
 	Common::Array<Common::Path> hcStackPaths;
 	Common::Array<MCHcstak *> hcStacks;
@@ -315,7 +316,6 @@ Common::Error DirectorEngine::run() {
 		} else {
 			Common::Path arcPath = member->getPathInArchive();
 			Common::Path parentPath = arcPath.getParent();
-			debug("osmo browse: found in archive as %s", arcPath.toString('/').c_str());
 			Common::Array<Common::String> siblings;
 			if (container->getChildren(parentPath, siblings, Common::Archive::kListAll, false)) { // CHANGED: container, not SearchMan
 				for (uint i = 0; i < siblings.size(); ++i) {
@@ -342,55 +342,16 @@ Common::Error DirectorEngine::run() {
 
 					if (excludedReason) {
 						browseExcluded.push_back(Common::String::format("'%s' (%s)", siblings[i].c_str(), excludedReason));
-					} else {
-						_browseMovies.push_back(siblings[i]);
 					}
+					// Anything else is a plain Director movie: not browsed
+					// any more, and played only if a script asks for it.
 				}
-				Common::sort(_browseMovies.begin(), _browseMovies.end());
 				Common::sort(browseExcluded.begin(), browseExcluded.end());
 
-				// Debug cycle only: keep every tenth movie, so the stacks at
-				// the end of the browse loop are reached quickly.
-				{
-					Common::Array<Common::String> thinnedMovies;
-					for (uint i = 0; i < _browseMovies.size(); i++)
-						thinnedMovies.push_back(_browseMovies[i]);
-					debug("osmo browse: thinning %d movies to %d (every tenth)", _browseMovies.size(), thinnedMovies.size());
-					_browseMovies = thinnedMovies;
-				}
-
-				// Where does browsing start? Match the file that will actually
-				// be loaded (the archive member found above, or the description
-				// file name) against the browse list. No match means the intro
-				// is loaded by the player itself, and browsing starts at the
-				// first entry. Either way the advance loop wraps around, so a
-				// mid-list start no longer makes the earlier movies unreachable.
-				Common::String startCandidates[2];
-				startCandidates[0] = arcPath.baseName();
-				startCandidates[1] = Common::Path(_gameDescription->desc.filesDescriptions[0].fileName, _dirSeparator).baseName();
-				for (uint c = 0; c < 2 && _browseIndex < 0; ++c) {
-					for (uint i = 0; i < _browseMovies.size(); ++i) {
-						if (Common::Path(_browseMovies[i]).baseName().equalsIgnoreCase(startCandidates[c])) {
-							_browseIndex = (int)i;
-							break;
-						}
-					}
-				}
-
-				// Print the verdict for every file, in playback order: playback
-				// starts just after _browseIndex and wraps around the list.
-				debug("osmo browse: %d files in '%s': %d in, %d out; start movie '%s' is browse #%d",
-				      siblings.size(), parentPath.toString('/').c_str(), _browseMovies.size(), browseExcluded.size(),
-				      startCandidates[0].c_str(), _browseIndex + 1);
-				for (uint play = 1; play <= _browseMovies.size(); ++play) {
-					int idx = (_browseIndex + (int)play) % (int)_browseMovies.size();
-					debug("osmo browse: play %3d/%d IN  '%s'", play, _browseMovies.size(), _browseMovies[idx].c_str());
-				}
-				for (uint i = 0; i < browseExcluded.size(); ++i) {
-					debug("osmo browse:          OUT %s", browseExcluded[i].c_str());
-				}
-				if (_browseIndex < 0)
-					debug("osmo browse: start movie is not in the browse list, first click/end plays play #1");
+				debug("osmo browse: %d files in '%s': %d HC stack(s) to import, %d excluded",
+				      siblings.size(), parentPath.toString('/').c_str(), hcStackPaths.size(), browseExcluded.size());
+				for (uint i = 0; i < browseExcluded.size(); ++i)
+					debug("osmo browse: excluded %s", browseExcluded[i].c_str());
 			} else {
 				debug("osmo browse: getChildren failed for parent '%s'", parentPath.toString('/').c_str());
 			}
@@ -494,13 +455,12 @@ Common::Error DirectorEngine::run() {
 	for (uint i = 0; i < hcStackPaths.size(); ++i) {
 		MCHcstak *stack = nullptr; // owned by hcStacks from here on
 		IO_stat stat = hc_import_buffer(hcStackPaths[i], stack);
-		debug("osmo hc_import: '%s' stat=%d stack=%p", hcStackPaths[i].toString('/').c_str(), (int)stat, (const void *)stack);
 		if (stack) {
 			hcStacks.push_back(stack);
 			hcStackOkPaths.push_back(hcStackPaths[i]);
 			// hc_dump_stack_bmaps(stack, hcStackPaths[i], i);
-			// hc_dump_stack_json(stack, hcStackPaths[i], i, _hcBackgroundBitmaps);
-			hc_populate_interesting(stack, hcStackPaths[i], i, _hcBackgroundBitmaps);
+			// hc_dump_stack_json(stack, hcStackPaths[i], i, backgrounds);
+			hc_populate_interesting(stack, hcStackPaths[i], i, _hcCards);
 		}
 	}
 
@@ -540,7 +500,7 @@ Common::Error DirectorEngine::run() {
 			debug("osmo hypertalk: MCStringCreateWithCString failed");
 		}
 	}
-	debug("osmo hc backgrounds: %u background bitmap(s) collected for browsing", _hcBackgroundBitmaps.size());
+	debug("osmo hc cards: %u interesting card(s) collected for browsing", _hcCards.size());
 
 	if (debugChannelSet(-1, kDebugConsole)) {
 		g_debugger->attach();
@@ -559,11 +519,8 @@ Common::Error DirectorEngine::run() {
 
 	bool loop = true;
 
-	// _browseIndex was already set above, next to the IN/OUT listing, by
-	// matching the actually-loaded start movie against _browseMovies.
-
-	//
-	// the loop we want to advance in the case of an action - we want to go through each of the files excluding "CO" and anything with a "." you listed above
+	// _browseIndex starts at -1: the first right click (or the intro movie
+	// ending) shows card #1, and the advance loop wraps around the cards.
 	while (!shouldQuit()) {
 		processEvents();
 
@@ -623,17 +580,14 @@ Common::Error DirectorEngine::run() {
 	// handlers and appeared to hang exit (only SIGKILL got out). And a plain
 	// delete crashes after MCFinalize() (MCValueRelease needs the value
 	// type registry), so hc_delete_stack() detaches the values first.
-	debug("osmo exit: main loop ended, deleting %d HC stack(s)", hcStacks.size());
 	if (_stage)
-		_stage->setHCBackgroundBitmap(nullptr); // clears any borrowed stack too
+		_stage->setHCCard(nullptr, nullptr); // clears any borrowed stack/card too
 	for (uint i = 0; i < hcStacks.size(); ++i) {
-		debug("osmo exit: deleting HC stack %d/%d", i + 1, hcStacks.size());
 		hc_delete_stack(hcStacks[i]);
 	}
 	hcStacks.clear();
-	_hcBackgroundBitmaps.clear(); // pointers into the stacks just deleted
+	_hcCards.clear(); // card/stack pointers into the stacks just deleted
 	hc_reset_quit_signals();
-	debug("osmo exit: HC stacks deleted, returning");
 
 	if (debugChannelSet(10, kDebugSaving)) {
 		//_mainArchive->writeToFile(Common::String(""), getCurrentMovie());
