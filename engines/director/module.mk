@@ -230,6 +230,8 @@ MODULE_OBJS = \
 	lingo/xtras/x/xsound.o \
 	hc_import_bridge.o \
 	hc_bmap_dump.o \
+	hc_actions.o \
+	hc_sound.o \
 	hc_render.o \
 	hc_stack_dump.o \
 	hc/hcnb.o \

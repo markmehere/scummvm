@@ -14,6 +14,11 @@
 #include "hc_render.h"
 #include "hc/hcnb.h"
 
+// Debug: outline button rects on shown cards so click targets are visible
+// while button hit-testing is exercised. Off by default (frames left the
+// cards looking wrong); set to 1 to bring them back.
+#define HC_SHOW_BUTTON_FRAMES 0
+
 namespace Director {
 
 namespace {
@@ -153,6 +158,27 @@ bool drawBmap(MCHcbmap *bmap, Graphics::ManagedSurface *blitTo,
 	return true;
 }
 
+#if HC_SHOW_BUTTON_FRAMES
+// Outline a button list's rects (invisible ones skipped). Styles,
+// titles and icons are not drawn yet: this only makes the clickable
+// areas visible while button hit-testing/scripting is exercised.
+// Transparent-style buttons get a frame too, so they can be found;
+// in a real card they would be invisible.
+void drawButtonFrames(MCHcbutton *buttons, Graphics::ManagedSurface *blitTo, uint32 black) {
+	if (!buttons)
+		return;
+	MCHcbutton *first = buttons;
+	MCHcbutton *button = first;
+	do {
+		if (!(button->atts & HC_B_INVISIBLE))
+			blitTo->frameRect(Common::Rect(button->rect.x, button->rect.y,
+			                                (int)button->rect.x + button->rect.width,
+			                                (int)button->rect.y + button->rect.height), black);
+		button = button->next();
+	} while (button && button != first);
+}
+#endif // HC_SHOW_BUTTON_FRAMES
+
 } // End of anonymous namespace
 
 bool hc_render_bmap(MCHcbmap *bmap, Graphics::ManagedSurface *blitTo,
@@ -184,6 +210,18 @@ bool hc_render_card(MCHcstak *stack, MCHccard *card, Graphics::ManagedSurface *b
 	MCHcbmap *cardBmap = card->bmapid ? stack->getbmap(card->bmapid) : NULL;
 	if (cardBmap && cardBmap != bkgdBmap)
 		drawn = drawBmap(cardBmap, blitTo, palette, paletteSize, !drawn) || drawn;
+
+#if HC_SHOW_BUTTON_FRAMES
+	// Button outlines last, so every button is visible as a click target
+	// (hit-testing itself lives in hc_actions.cpp). Card buttons over
+	// background buttons, as in HyperCard layering.
+	if (drawn) {
+		uint32 black = colourFor(blitTo, palette, paletteSize, 0, 0, 0);
+		if (bkgd)
+			drawButtonFrames(bkgd->hcbuttons, blitTo, black);
+		drawButtonFrames(card->hcbuttons, blitTo, black);
+	}
+#endif
 
 	debug("osmo hc render: card %u (bkgd %u, bmap %u) drawn=%d", card->id, card->bkgdid, card->bmapid, drawn);
 	return drawn;

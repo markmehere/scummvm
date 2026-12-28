@@ -40,6 +40,7 @@
 #include "director/castmember/castmember.h"
 #include "director/debugger/debugtools.h"
 #include "hc/hcnb.h" // MCHccard completeness for _hcCards entries in browseAdvance()
+#include "hc_actions.h" // hc_on_mouse_down/up(), hc_on_idle() pass-off
 
 namespace Director {
 
@@ -63,6 +64,22 @@ bool DirectorEngine::processEvents(bool captureClick, bool skipWindowManager) {
 	while (pollEvent(event)) {
 		if (event.type == Common::EVENT_RBUTTONDOWN)
 			_rightButtonDown = true; // before the DT-ignore continue below, so ImGui mouse capture cannot swallow a card advance
+
+		// HyperCard pass-off: while a stack/card is showing, mouse actions
+		// go to hc_actions (mock onMouseDown/onMouseUp, incl. button hits)
+		// instead of/in addition to Director handling. Mac had one button,
+		// so both ScummVM buttons map to the same HC messages; the right
+		// button additionally advances the browse sequence after this loop.
+		if (_stage && _stage->getHCCard() &&
+		    (event.type == Common::EVENT_LBUTTONDOWN || event.type == Common::EVENT_RBUTTONDOWN ||
+		     event.type == Common::EVENT_LBUTTONUP || event.type == Common::EVENT_RBUTTONUP)) {
+			Common::Rect inner = _stage->getMacWindow()->getInnerDimensions();
+			Common::Point cardPos(event.mouse.x - inner.left, event.mouse.y - inner.top);
+			if (event.type == Common::EVENT_LBUTTONDOWN || event.type == Common::EVENT_RBUTTONDOWN)
+				hc_on_mouse_down(_stage->getHCStack(), _stage->getHCCard(), cardPos);
+			else
+				hc_on_mouse_up(_stage->getHCStack(), _stage->getHCCard(), cardPos);
+		}
 
 		if (Director::DT::isMouseInputIgnored()) {
 			if (Common::isMouseEvent(event)) {
@@ -147,6 +164,10 @@ void DirectorEngine::browseAdvance() {
 	_currentWindow->setHCCard(next.stack, next.card); // also supersedes any queued movie and stops its sound
 	debug("osmo browse: card #%d id %u (bkgd %u, bmap %u) shown", _browseIndex + 1,
 	      next.card ? next.card->id : 0, next.card ? next.card->bkgdid : 0, next.card ? next.card->bmapid : 0);
+
+	// A freshly shown card gets its onIdle exactly once (card script,
+	// then background's): this is where its music/sound starts.
+	hc_on_idle(next.stack, next.card);
 }
 
 void DirectorEngine::processEventQUIT() {
