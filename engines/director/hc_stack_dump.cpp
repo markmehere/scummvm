@@ -651,6 +651,27 @@ void addBackgroundBitmap(Common::Array<MCHcbmap *> &backgrounds, MCHcbkgd *bkgd,
 
 } // End of anonymous namespace
 
+void hc_populate_interesting(MCHcstak *stack, const Common::Path &stackPath, uint stackIndex,
+							   Common::Array<MCHcbmap *> &backgroundBitmaps) {
+	if (!stack)
+		return;
+	// Collected background bitmaps skip this whole stack when excluded.
+	const bool stackExcluded = isExcludedStack(stackPath, stackIndex);
+
+	// ---- cards/: card JSON, its background + background bitmap alongside
+	// it, and the card/background script .txt files ----
+	if (stack->hccards) {
+		MCHccard *first = stack->hccards;
+		MCHccard *card = first;
+		do {
+			MCHcbkgd *bkgd = stack->getbkgd(card->bkgdid);
+			MCHcbmap *bkgdBmap = bkgd ? stack->getbmap(bkgd->bmapid) : NULL;
+			addBackgroundBitmap(backgroundBitmaps, bkgd, bkgdBmap, stackExcluded);
+			card = card->next();
+		} while (card && card != first);
+	}
+}
+
 uint32 hc_dump_stack_json(MCHcstak *stack, const Common::Path &stackPath, uint stackIndex,
                           Common::Array<MCHcbmap *> &backgroundBitmaps) {
 	if (!stack)

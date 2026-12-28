@@ -67,6 +67,9 @@ namespace Director {
 uint32 hc_dump_stack_json(MCHcstak *stack, const Common::Path &stackPath, uint stackIndex,
                           Common::Array<MCHcbmap *> &backgroundBitmaps);
 
+void hc_populate_interesting(MCHcstak *stack, const Common::Path &stackPath, uint stackIndex,
+							   Common::Array<MCHcbmap *> &backgroundBitmaps);
+
 } // End of namespace Director
 
 #endif

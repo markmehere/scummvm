@@ -3,16 +3,17 @@ Proof of concept (PoC): use a subset of OXT-Beyond C++ in ScummVM's Macromedia D
 
 - *Cosmic Osmo and the Worlds Beyond the Mackerel*
 - *Spelunx and the Caves of Mr. Seudo*
+- *The Manhole*
 
 Not intended as an upstream PR. Working, readable code comes before ScummVM compliance, but prefer ScummVM types and helpers so a later port stays tractable.
 
 ## Status
 1. **Import and untangle (complete):** OXT-Beyond sources extracted into `engines/director/hc/`. Import more only when a needed symbol requires it.
-2. **Stand-up (current):** The importer already runs through OXT code. The current task is to make script execution work too.
+2. **Stand-up (current):** The importer already runs through OXT code. The current task is to make script execution, card display and sound work too.
 3. **Integration and polish (later):** Trigger Director movies from scripts, add cursors, tighten end-to-end behaviour.
 
-## Current task
-Make this code in `engines/director/director.cpp` compile, link and run:
+## Last completed task
+The previous task was to get the following script to execute and produce `MUSIC='Blues Bass Piano Sax'`. It now does.
 
 ```cpp
 const char *scriptText = "global MUSIC, BASS, PIANO\n"
@@ -41,8 +42,6 @@ if (MCStringCreateWithCString(scriptText, script)) {
 	debug("osmo hypertalk: MCStringCreateWithCString failed");
 }
 ```
-
-**Done when:** it reports no error, logs `MUSIC='Blues Bass Piano Sax'`, and hits no stubs.
 
 ## Scope: 1990s HyperTalk only
 The OXT engine is far larger than we need. We want only the core of 1990s HyperTalk: parsing, variables, chunk expressions, operators, control flow, message handling and the HyperCard commands, functions and properties that the two games use.

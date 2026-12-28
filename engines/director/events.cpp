@@ -33,11 +33,13 @@
 #include "director/director.h"
 #include "director/movie.h"
 #include "director/score.h"
+#include "director/sound.h" // DirectorSound completeness for browseAdvance()
 #include "director/channel.h"
 #include "director/sprite.h"
 #include "director/window.h"
 #include "director/castmember/castmember.h"
 #include "director/debugger/debugtools.h"
+#include "hc/hcnb.h" // MCHcbmap completeness for _hcBackgroundBitmaps
 
 namespace Director {
 
@@ -52,13 +54,16 @@ bool DirectorEngine::pollEvent(Common::Event &event) {
 	return g_system->getEventManager()->pollEvent(event);
 }
 
-bool DirectorEngine::processSysEvents(bool captureClick, bool skipWindowManager) {
+bool DirectorEngine::processEvents(bool captureClick, bool skipWindowManager) {
 	debugC(9, kDebugEvents, "\n@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@");
 	debugC(9, kDebugEvents, "@@@@   Processing events");
 	debugC(9, kDebugEvents, "@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@\n");
 
 	Common::Event event;
 	while (pollEvent(event)) {
+		if (event.type == Common::EVENT_LBUTTONDOWN)
+			_leftButtonDown = true; // before the DT-ignore continue below, matching run()'s old button-state poll
+
 		if (Director::DT::isMouseInputIgnored()) {
 			if (Common::isMouseEvent(event)) {
 				if (event.type == Common::EVENT_LBUTTONDOWN) {
@@ -97,23 +102,78 @@ bool DirectorEngine::processSysEvents(bool captureClick, bool skipWindowManager)
 
 		// We want to handle these events regardless.
 		switch (event.type) {
-		case Common::EVENT_QUIT:
-			processEventQUIT();
-			if (captureClick)
-				return true;
-			break;
-		case Common::EVENT_LBUTTONDOWN:
-		case Common::EVENT_RBUTTONDOWN:
-		case Common::EVENT_KEYDOWN:
-			if (captureClick)
-				return true;
-			break;
-		default:
-			break;
+			case Common::EVENT_QUIT:
+				processEventQUIT();
+				if (captureClick)
+					return true;
+				break;
+			case Common::EVENT_LBUTTONDOWN:
+			case Common::EVENT_RBUTTONDOWN:
+			case Common::EVENT_KEYDOWN:
+				if (captureClick)
+					return true;
+				break;
+			default:
+				break;
 		}
 	}
 
+	// Osmo browsing: a fresh click, or a movie that ended last step(), loads
+	// the next candidate. Deferred while inside step() (re-entrant calls from
+	// Lingo hooks only record _leftButtonDown), and skipped on the captureClick
+	// early returns above, so palette/transitions/loads never advance mid-effect.
+	if (!_inStep && !shouldQuit() && (_leftButtonDown || _movieEnded)) {
+		_leftButtonDown = false;
+		_movieEnded = false;
+		browseAdvance();
+	}
+
 	return false;
+}
+
+void DirectorEngine::browseAdvance() {
+	if (!_stage)
+		return;
+
+	// One sequence to step through: the movies, then the collected HC
+	// background bitmaps (shown by the window while one is current).
+	uint browseTotal = _browseMovies.size() + _hcBackgroundBitmaps.size();
+	if (!browseTotal)
+		return;
+
+	bool advanced = false;
+
+	for (uint tries = 0; tries < browseTotal && !advanced; ++tries) {
+		_browseIndex = (_browseIndex + 1) % (int)browseTotal;
+		setCurrentWindow(_stage);
+		g_lingo->switchStateFromWindow();
+		if (_browseIndex >= (int)_browseMovies.size()) {
+			uint bkgdIdx = _browseIndex - _browseMovies.size();
+			MCHcbmap *bmap = _hcBackgroundBitmaps[bkgdIdx];
+			_currentWindow->setHCBackgroundBitmap(bmap);
+			debug("osmo browse: background #%d bitmap %u shown", bkgdIdx + 1, bmap ? bmap->id : 0);
+			advanced = true;
+			continue;
+		}
+		// Browsing does not carry sound across movies like a scripted
+		// "go to movie" (changingMovie() would keep a looping sound
+		// playing until the new movie replaces it, which may be never).
+		_currentWindow->getSoundManager()->stopSound();
+		if (!_currentWindow->setNextMovie(_browseMovies[_browseIndex])) {
+			debug("osmo browse: #%d '%s' OUT at load (setNextMovie failed), skipping", _browseIndex + 1, _browseMovies[_browseIndex].c_str());
+			continue;
+		}
+		_currentWindow->ensureMovieIsLoaded();
+		Movie *loadedMovie = _stage->getCurrentMovie();
+		if (!loadedMovie || loadedMovie->getScore()->_playState == kPlayNotStarted) {
+			debug("osmo browse: #%d '%s' OUT at load (did not load as a movie), skipping", _browseIndex + 1, _browseMovies[_browseIndex].c_str());
+			continue;
+		}
+		advanced = true;
+	}
+
+	if (!advanced)
+		debug("osmo browse: nothing playable found in a full wrap (%d tried)", browseTotal);
 }
 
 void DirectorEngine::processEventQUIT() {

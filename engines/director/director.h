@@ -50,6 +50,9 @@ typedef Common::Array<const byte *> MacPatterns;
 class ManagedSurface;
 }
 
+// LiveCode-side type, global like its definition in hc/hcnb.h (see window.h).
+class MCHcbmap;
+
 namespace Director {
 
 class Archive;
@@ -247,7 +250,22 @@ public:
 
 	// events.cpp
 	bool pollEvent(Common::Event &event);
-	bool processSysEvents(bool captureClick = false, bool skipWindowManager = false);
+	bool processEvents(bool captureClick = false, bool skipWindowManager = false);
+	// Osmo browsing state (was locals in run()): movies, then HC background
+	// bitmaps, to step through on a click or when a movie ends. The bitmaps
+	// are pointers into the HC stacks, not owned here.
+	Common::Array<Common::String> _browseMovies;
+	Common::Array<MCHcbmap *> _hcBackgroundBitmaps;
+	int _browseIndex = -1;
+	// Set by processEvents() on EVENT_LBUTTONDOWN; consumed by browseAdvance().
+	bool _leftButtonDown = false;
+	// Set by run() when step() reports the movie ended; consumed likewise.
+	bool _movieEnded = false;
+	// True while run() is inside step(): defers browseAdvance() out of
+	// re-entrant processEvents() calls (e.g. Lingo hooks), which would
+	// otherwise advance/loading the next movie mid-step.
+	bool _inStep = false;
+	void browseAdvance();
 	void processEventQUIT();
 	int getMacTicks();
 	Common::Array<Common::Event> _injectedEvents;

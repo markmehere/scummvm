@@ -298,16 +298,13 @@ Common::Error DirectorEngine::run() {
 	// Muse ember's initial exploratory changes begin
 	debug("Start movie %s", Common::Path(_gameDescription->desc.filesDescriptions[0].fileName).toString(g_director->_dirSeparator).c_str());
 
-	// osmo: movies in the EXE folder to browse through (click, or when one ends)
-	Common::Array<Common::String> browseMovies;
+	// osmo: movies in the EXE folder to browse through (click, or when one ends);
+	// _browseMovies/_browseIndex/_hcBackgroundBitmaps are members now, consumed
+	// by browseAdvance() in events.cpp.
 	Common::Array<Common::String> browseExcluded;
-	int browseIndex = -1;
 	Common::Array<Common::Path> hcStackPaths;
 	Common::Array<MCHcstak *> hcStacks;
 	Common::Array<Common::Path> hcStackOkPaths; // parallel to hcStacks (imports that succeeded)
-	// Deduplicated background bitmaps collected while dumping the stacks
-	// (see hc_dump_stack_json); pointers into hcStacks, not owned here.
-	Common::Array<MCHcbmap *> hcBackgroundBitmaps;
 
 	if (_gameDescription->desc.gameId == Common::String("osmo")) {
 		Common::Path rawPath(_gameDescription->desc.filesDescriptions[0].fileName);
@@ -346,20 +343,20 @@ Common::Error DirectorEngine::run() {
 					if (excludedReason) {
 						browseExcluded.push_back(Common::String::format("'%s' (%s)", siblings[i].c_str(), excludedReason));
 					} else {
-						browseMovies.push_back(siblings[i]);
+						_browseMovies.push_back(siblings[i]);
 					}
 				}
-				Common::sort(browseMovies.begin(), browseMovies.end());
+				Common::sort(_browseMovies.begin(), _browseMovies.end());
 				Common::sort(browseExcluded.begin(), browseExcluded.end());
 
 				// Debug cycle only: keep every tenth movie, so the stacks at
 				// the end of the browse loop are reached quickly.
 				{
 					Common::Array<Common::String> thinnedMovies;
-					for (uint i = 0; i < browseMovies.size(); i++)
-						thinnedMovies.push_back(browseMovies[i]);
-					debug("osmo browse: thinning %d movies to %d (every tenth)", browseMovies.size(), thinnedMovies.size());
-					browseMovies = thinnedMovies;
+					for (uint i = 0; i < _browseMovies.size(); i++)
+						thinnedMovies.push_back(_browseMovies[i]);
+					debug("osmo browse: thinning %d movies to %d (every tenth)", _browseMovies.size(), thinnedMovies.size());
+					_browseMovies = thinnedMovies;
 				}
 
 				// Where does browsing start? Match the file that will actually
@@ -371,28 +368,28 @@ Common::Error DirectorEngine::run() {
 				Common::String startCandidates[2];
 				startCandidates[0] = arcPath.baseName();
 				startCandidates[1] = Common::Path(_gameDescription->desc.filesDescriptions[0].fileName, _dirSeparator).baseName();
-				for (uint c = 0; c < 2 && browseIndex < 0; ++c) {
-					for (uint i = 0; i < browseMovies.size(); ++i) {
-						if (Common::Path(browseMovies[i]).baseName().equalsIgnoreCase(startCandidates[c])) {
-							browseIndex = (int)i;
+				for (uint c = 0; c < 2 && _browseIndex < 0; ++c) {
+					for (uint i = 0; i < _browseMovies.size(); ++i) {
+						if (Common::Path(_browseMovies[i]).baseName().equalsIgnoreCase(startCandidates[c])) {
+							_browseIndex = (int)i;
 							break;
 						}
 					}
 				}
 
 				// Print the verdict for every file, in playback order: playback
-				// starts just after browseIndex and wraps around the list.
+				// starts just after _browseIndex and wraps around the list.
 				debug("osmo browse: %d files in '%s': %d in, %d out; start movie '%s' is browse #%d",
-				      siblings.size(), parentPath.toString('/').c_str(), browseMovies.size(), browseExcluded.size(),
-				      startCandidates[0].c_str(), browseIndex + 1);
-				for (uint play = 1; play <= browseMovies.size(); ++play) {
-					int idx = (browseIndex + (int)play) % (int)browseMovies.size();
-					debug("osmo browse: play %3d/%d IN  '%s'", play, browseMovies.size(), browseMovies[idx].c_str());
+				      siblings.size(), parentPath.toString('/').c_str(), _browseMovies.size(), browseExcluded.size(),
+				      startCandidates[0].c_str(), _browseIndex + 1);
+				for (uint play = 1; play <= _browseMovies.size(); ++play) {
+					int idx = (_browseIndex + (int)play) % (int)_browseMovies.size();
+					debug("osmo browse: play %3d/%d IN  '%s'", play, _browseMovies.size(), _browseMovies[idx].c_str());
 				}
 				for (uint i = 0; i < browseExcluded.size(); ++i) {
 					debug("osmo browse:          OUT %s", browseExcluded[i].c_str());
 				}
-				if (browseIndex < 0)
+				if (_browseIndex < 0)
 					debug("osmo browse: start movie is not in the browse list, first click/end plays play #1");
 			} else {
 				debug("osmo browse: getChildren failed for parent '%s'", parentPath.toString('/').c_str());
@@ -501,8 +498,9 @@ Common::Error DirectorEngine::run() {
 		if (stack) {
 			hcStacks.push_back(stack);
 			hcStackOkPaths.push_back(hcStackPaths[i]);
-			hc_dump_stack_bmaps(stack, hcStackPaths[i], i);
-			hc_dump_stack_json(stack, hcStackPaths[i], i, hcBackgroundBitmaps);
+			// hc_dump_stack_bmaps(stack, hcStackPaths[i], i);
+			// hc_dump_stack_json(stack, hcStackPaths[i], i, _hcBackgroundBitmaps);
+			hc_populate_interesting(stack, hcStackPaths[i], i, _hcBackgroundBitmaps);
 		}
 	}
 
@@ -542,7 +540,7 @@ Common::Error DirectorEngine::run() {
 			debug("osmo hypertalk: MCStringCreateWithCString failed");
 		}
 	}
-	debug("osmo hc backgrounds: %u background bitmap(s) collected for browsing", hcBackgroundBitmaps.size());
+	debug("osmo hc backgrounds: %u background bitmap(s) collected for browsing", _hcBackgroundBitmaps.size());
 
 	if (debugChannelSet(-1, kDebugConsole)) {
 		g_debugger->attach();
@@ -561,75 +559,28 @@ Common::Error DirectorEngine::run() {
 
 	bool loop = true;
 
-	// Muse ember's pre-loop clicking changes begin
-	// browseIndex was already set above, next to the IN/OUT listing, by
-	// matching the actually-loaded start movie against browseMovies.
-	bool browseMouseDown = false;
-	// Muse ember's pre-loop clicking changes end
+	// _browseIndex was already set above, next to the IN/OUT listing, by
+	// matching the actually-loaded start movie against _browseMovies.
 
 	//
 	// the loop we want to advance in the case of an action - we want to go through each of the files excluding "CO" and anything with a "." you listed above
 	while (!shouldQuit()) {
-		if (_stage->getCurrentMovie())
-			processSysEvents();
+		processEvents();
 
 		setCurrentWindow(_stage);
 		g_lingo->switchStateFromWindow();
+		_inStep = true; // browseAdvance() defers while set (see events.cpp)
 		loop = _currentWindow->step();
-
-		// Muse ember's in-loop clicking changes begin
-		// osmo browsing: a fresh click, or a movie ending, loads the next candidate
-		bool mouseDown = (g_system->getEventManager()->getButtonState() & Common::EventManager::LBUTTON) != 0;
-		bool clicked = mouseDown && !browseMouseDown;
-		browseMouseDown = mouseDown;
-
-		// One sequence to step through: the movies, then the collected HC
-		// background bitmaps (shown by the window while one is current).
-		uint browseTotal = browseMovies.size() + hcBackgroundBitmaps.size();
-		if (browseTotal && (clicked || !loop)) {
-			bool advanced = false;
-
-			for (uint tries = 0; tries < browseTotal && !advanced; ++tries) {
-				browseIndex = (browseIndex + 1) % (int)browseTotal;
-				setCurrentWindow(_stage);
-				g_lingo->switchStateFromWindow();
-				if (browseIndex >= (int)browseMovies.size()) {
-					uint bkgdIdx = browseIndex - browseMovies.size();
-					MCHcbmap *bmap = hcBackgroundBitmaps[bkgdIdx];
-					_currentWindow->setHCBackgroundBitmap(bmap);
-					debug("osmo browse: background #%d bitmap %u shown", bkgdIdx + 1, bmap ? bmap->id : 0);
-					advanced = true;
-					continue;
-				}
-				// Browsing does not carry sound across movies like a scripted
-				// "go to movie" (changingMovie() would keep a looping sound
-				// playing until the new movie replaces it, which may be never).
-				_currentWindow->getSoundManager()->stopSound();
-				if (!_currentWindow->setNextMovie(browseMovies[browseIndex])) {
-					debug("osmo browse: #%d '%s' OUT at load (setNextMovie failed), skipping", browseIndex + 1, browseMovies[browseIndex].c_str());
-					continue;
-				}
-				_currentWindow->ensureMovieIsLoaded();
-				Movie *loadedMovie = _stage->getCurrentMovie();
-				if (!loadedMovie || loadedMovie->getScore()->_playState == kPlayNotStarted) {
-					debug("osmo browse: #%d '%s' OUT at load (did not load as a movie), skipping", browseIndex + 1, browseMovies[browseIndex].c_str());
-					continue;
-				}
-				advanced = true;
-			}
-
-			if (advanced)
-				loop = true;
-			else
-				debug("osmo browse: nothing playable found in a full wrap (%d tried)", browseTotal);
-		}
-		// Muse ember's in-loop clicking changes end
+		_inStep = false;
+		_movieEnded = !loop; // consumed by next processEvents() -> browseAdvance()
 
 		if (loop) {
 			for (auto &it : _windowList) {
 				setCurrentWindow(it);
 				g_lingo->switchStateFromWindow();
+				_inStep = true;
 				_currentWindow->step();
+				_inStep = false;
 			}
 		}
 
@@ -680,7 +631,7 @@ Common::Error DirectorEngine::run() {
 		hc_delete_stack(hcStacks[i]);
 	}
 	hcStacks.clear();
-	hcBackgroundBitmaps.clear(); // pointers into the stacks just deleted
+	_hcBackgroundBitmaps.clear(); // pointers into the stacks just deleted
 	hc_reset_quit_signals();
 	debug("osmo exit: HC stacks deleted, returning");
 

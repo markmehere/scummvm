@@ -1102,7 +1102,7 @@ bool Score::renderPrePaletteCycle(RenderMode mode) {
 					_activeFade = _soundManager->fadeChannels();
 				}
 				// On click, stop loop and reset palette
-				if (_vm->processSysEvents(true)) {
+				if (_vm->processEvents(true)) {
 					debugC(2, kDebugImages, "Score::renderPrePaletteCycle(): interrupted, setting palette to %s", currentPalette.asString().c_str());
 					_vm->setPalette(currentPalette);
 					return true;
@@ -1145,7 +1145,7 @@ bool Score::renderPrePaletteCycle(RenderMode mode) {
 					_activeFade = _soundManager->fadeChannels();
 				}
 				// On click, stop loop and reset palette
-				if (_vm->processSysEvents(true)) {
+				if (_vm->processEvents(true)) {
 					debugC(2, kDebugImages, "Score::renderPrePaletteCycle(): interrupted, setting palette to %s", currentPalette.asString().c_str());
 					_vm->setPalette(currentPalette);
 					return true;
@@ -1268,7 +1268,7 @@ void Score::renderPaletteCycle(RenderMode mode) {
 						_activeFade = _soundManager->fadeChannels();
 					}
 					// On click, stop loop and reset palette
-					if (_vm->processSysEvents(true)) {
+					if (_vm->processEvents(true)) {
 						_vm->setPalette(currentPalette);
 						return;
 					}
@@ -1285,7 +1285,7 @@ void Score::renderPaletteCycle(RenderMode mode) {
 							_activeFade = _soundManager->fadeChannels();
 						}
 						// On click, stop loop and reset palette
-						if (_vm->processSysEvents(true)) {
+						if (_vm->processEvents(true)) {
 							_vm->setPalette(currentPalette);
 							return;
 						}
@@ -1406,7 +1406,7 @@ void Score::renderPaletteCycle(RenderMode mode) {
 						_activeFade = _soundManager->fadeChannels();
 					}
 					// On click, stop loop and reset palette
-					if (_vm->processSysEvents(true)) {
+					if (_vm->processEvents(true)) {
 						debugC(2, kDebugImages, "Score::renderPaletteCycle(): interrupted, setting palette to %s", currentPalette.asString().c_str());
 						_vm->setPalette(currentPalette);
 						return;
@@ -1433,7 +1433,7 @@ void Score::renderPaletteCycle(RenderMode mode) {
 						_activeFade = _soundManager->fadeChannels();
 					}
 					// On click, stop loop and reset palette
-					if (_vm->processSysEvents(true)) {
+					if (_vm->processEvents(true)) {
 						debugC(2, kDebugImages, "Score::renderPaletteCycle(): interrupted, setting palette to %s", currentPalette.asString().c_str());
 						_vm->setPalette(currentPalette);
 						return;
