@@ -16,6 +16,13 @@
 //                      execution always continues: a sound must not block
 //                      a following "go to", nor be stopped by one
 //   go to card id <expr> [of stack "NAME"],  go to this card
+//   playMovie "NAME" [, options]  play NAME as a Director movie over
+//                      the card (see Window::playHCMovie); movielocation
+//                      centres it on the click, h/v and every other
+//                      option (loop/tempo/range/...) are ignored, and
+//                      only the first real play in a handler run plays.
+//                      moviepreload just remembers NAME for a later
+//                      nameless playMovie in the same run.
 //
 // Bare words that name a variable substitute its current value in
 // play/go to/if expressions; quoted strings are literal. Fallback: the
@@ -33,6 +40,7 @@
 
 #include "common/debug.h"
 #include "director/director.h" // g_director: _hcStacks lookup, showHCCard()
+#include "director/window.h" // stage window: playHCMovie()/stopHCMovie()
 #include "hc_actions.h" // hc_on_idle(), run by gotoShowCard()
 #include "hc_mock_parser.h"
 #include "hc_sound.h"
@@ -331,7 +339,7 @@ const int kMaxGotoDepth = 8;
 // script, no buttons): in HyperCard the wait+dissolve carries straight
 // on to 22264, but halt-on-first-goto strands us on it forever.
 const uint32 kDeadCardIds[] = {
-	21267,
+	21267, 10349, 8284, 11622, 4093, 13699, 10463, 6891, 29337
 };
 
 bool isDeadCard(uint32 cardId) {
@@ -505,10 +513,17 @@ void prescanFirstPuts(const Common::String &body, MockVars &vars) {
 // Evaluate `if <var> is [not] <value>`: the variable's raw current
 // value (no first-put fallback: "if MUSIC is empty" must be honest),
 // compared case-insensitively, numerically when both sides are ints.
-// Anything else ("if the Time is not OLDTIME", properties, functions)
-// is unsupported and assumed false: only the simple variable form is
-// evaluated, everything else takes the else branch. One property is
-// evaluated for real: `the sound`, which guards the common
+// Anything else ("if the Time is not OLDTIME", properties such as
+// `the short id of this card is 12722 or ...`, functions) is NOT
+// evaluated: flow control is beyond this mock's scope, so the
+// condition is assumed TRUE and the branch runs. That is the
+// "first goto / first play mentioned wins" rule -- e.g. a button
+// guarded by a card-id test still goes to the first card in its
+// script instead of falling through to a later goto. (Assuming
+// false was tried: it silently skipped exactly those guarded
+// gotos and sounds, Cow included.) Only the simple variable form
+// above is evaluated honestly. One property is also evaluated for
+// real: `the sound`, which guards the common
 // `if the sound is "done" then play ...` idiom -- "done" when the
 // HyperCard channel is idle, so a Cow-style one-shot plays exactly
 // when nothing else is sounding.
@@ -528,11 +543,11 @@ bool evalCondition(MockVars &vars, const char *line, const char *sourceDesc) {
 		    parseToken(&q, t3, q3) && t3.equalsIgnoreCase("is")) {
 			bool negated = false;
 			if (!parseToken(&q, val, qv))
-				return false;
+				return true; // malformed: assume taken, as below
 			if (!qv && val.equalsIgnoreCase("not")) {
 				negated = true;
 				if (!parseToken(&q, val, qv))
-					return false;
+					return true;
 			}
 			Common::String left = hc_sound_is_playing() ? "playing" : "done";
 			bool result = left.equalsIgnoreCase(resolveToken(vars, val, qv));
@@ -541,16 +556,20 @@ bool evalCondition(MockVars &vars, const char *line, const char *sourceDesc) {
 	}
 	if (!parseToken(&p, varTok, quoted) || !parseToken(&p, kwTok, quoted) ||
 	    !kwTok.equalsIgnoreCase("is")) {
-		debug("osmo hc mock: %s: unsupported if condition '%s'", sourceDesc, line);
-		return false;
+		// Unsupported condition (properties, `or`/`and`, functions,
+		// line continuations): do not evaluate flow control, assume
+		// the branch is taken so its goto/play -- the first mentioned
+		// in the script -- still fires.
+		debug("osmo hc mock: %s: unsupported if condition '%s', assuming true", sourceDesc, line);
+		return true;
 	}
 	bool neg = false;
 	if (!parseToken(&p, valTok, quoted))
-		return false;
+		return true; // malformed: assume taken, as above
 	if (valTok.equalsIgnoreCase("not") && !quoted) {
 		neg = true;
 		if (!parseToken(&p, valTok, quoted))
-			return false;
+			return true;
 	}
 	Common::String left = varValue(vars, varTok);
 	bool result;
@@ -571,8 +590,23 @@ const char *const kKnownVerbs[] = {
 	"show", "hide", "visual", "wait", "answer", "ask", "beep",
 	"exit", "return", "do", "send", "unlock", "lock", "pop", "push",
 	"next", "prev", "previous", "first", "last", "type",
-	"set", "playmovie", "resetcd",
+	"set", "resetcd",
 };
+
+// playMovie option keywords: a first bare token in this list means the
+// nameless form (play the moviepreload remembered earlier in the run:
+// `playMovie movieNoUpdate, movienoclear, movielocation, h, v`).
+bool isMovieOption(const Common::String &tok) {
+	static const char *const kMovieOptions[] = {
+		"moviebackground", "movieclick", "movieclose", "movielocation",
+		"movieloop", "movienoclear", "movienoupdate", "movienosound",
+		"moviepreload", "movierange", "moviestop", "movietempo",
+	};
+	for (uint i = 0; i < sizeof(kMovieOptions) / sizeof(kMovieOptions[0]); ++i)
+		if (tok.equalsIgnoreCase(kMovieOptions[i]))
+			return true;
+	return false;
+}
 
 struct IfFrame {
 	bool parentActive;
@@ -596,10 +630,12 @@ void gotoShowCard(MCHcstak *stack, MCHccard *card, const char *sourceDesc) {
 // execution must halt entirely: the first "go to card" ends the handler
 // (and, via hc_actions, the dispatch), so no statement after it runs
 // and no outer handler (background after card) follows the switch.
-bool mockRunScript(MCHcstak *stack, MCHccard *card, const Common::String &body, const char *sourceDesc) {
+bool mockRunScript(MCHcstak *stack, MCHccard *card, const Common::String &body, const char *sourceDesc, const Common::Point &clickPos) {
 	MockVars vars;
 	prescanFirstPuts(body, vars);
 	bool playedSound = false; // one named play per handler run (until play stop)
+	bool playedMovie = false; // one playMovie per handler run
+	Common::String preloadedMovie; // moviepreload name, for a nameless follow-up
 	Common::Array<IfFrame> frames;
 
 	const char *p = body.c_str();
@@ -626,25 +662,6 @@ bool mockRunScript(MCHcstak *stack, MCHccard *card, const Common::String &body, 
 			firstWord(rest, &w2s, &w2e);
 			if (wordEquals(w2s, w2e, "if") && !frames.empty())
 				frames.pop_back();
-			continue;
-		}
-		if (wordEquals(w1s, w1e, "else")) {
-			if (!frames.empty())
-				frames.back().inElse = true;
-			continue;
-		}
-		if (wordEquals(w1s, w1e, "if")) {
-			bool parentActive = true;
-			for (uint i = 0; i < frames.size(); ++i) {
-				bool branchActive = frames[i].inElse ? !frames[i].condTrue : frames[i].condTrue;
-				if (!frames[i].parentActive || !branchActive)
-					parentActive = false;
-			}
-			IfFrame frame;
-			frame.parentActive = parentActive;
-			frame.inElse = false;
-			frame.condTrue = parentActive && evalCondition(vars, lp, sourceDesc);
-			frames.push_back(frame);
 			continue;
 		}
 
@@ -776,6 +793,74 @@ bool mockRunScript(MCHcstak *stack, MCHccard *card, const Common::String &body, 
 			continue;
 		}
 
+		if (wordEquals(w1s, w1e, "playmovie")) {
+			// playMovie "name" [, option ...]  |  playMovie option ...
+			// (nameless: plays the moviepreload name from this run).
+			// Only movielocation (centre on the click; its h, v are
+			// ignored) and moviepreload (remember, don't play) act;
+			// every other option and its arguments -- movienoclear,
+			// movienoupdate, movieloop (movies never loop), movieclick,
+			// moviebackground, movienosound, movietempo N, movierange
+			// s,e -- fall through and are ignored.
+			const char *q = w1e;
+			Common::String movieName;
+			bool centreAtClick = false, preloadOnly = false, stopMovie = false;
+			bool firstToken = true;
+			for (;;) {
+				while (*q == ' ' || *q == '\t' || *q == ',' || *q == '\r')
+					++q;
+				if (!*q)
+					break;
+				Common::String tok;
+				bool quoted = false;
+				if (!parseToken(&q, tok, quoted))
+					break;
+				if (firstToken && (quoted || !isMovieOption(tok))) {
+					// Quoted name, or a variable holding one (incl. a
+					// variable literally called "movie").
+					movieName = resolveToken(vars, tok, quoted);
+				} else if (!quoted) {
+					if (tok.equalsIgnoreCase("movielocation"))
+						centreAtClick = true;
+					else if (tok.equalsIgnoreCase("moviepreload"))
+						preloadOnly = true;
+					else if (tok.equalsIgnoreCase("movieclose") || tok.equalsIgnoreCase("moviestop"))
+						stopMovie = true;
+				}
+				firstToken = false;
+			}
+			Window *stage = g_director ? g_director->getStage() : nullptr;
+			if (stopMovie && movieName.empty()) {
+				debug("osmo hc mock: %s: playMovie movieclose/moviestop", sourceDesc);
+				if (stage)
+					stage->stopHCMovie();
+				playedMovie = false;
+				continue;
+			}
+			if (movieName.empty())
+				movieName = preloadedMovie; // nameless follow-up to a preload
+			if (movieName.empty()) {
+				debug("osmo hc mock: %s: playMovie with no movie and no preload in this run, ignored", sourceDesc);
+				continue;
+			}
+			if (preloadOnly) {
+				preloadedMovie = movieName; // remembered only; not played yet
+				debug("osmo hc mock: %s: playMovie '%s' preloaded (not played)", sourceDesc, movieName.c_str());
+				continue;
+			}
+			if (playedMovie) {
+				debug("osmo hc mock: %s: playMovie '%s' skipped (a movie already played in this handler)", sourceDesc, movieName.c_str());
+				continue;
+			}
+			if (stage && stage->playHCMovie(movieName, centreAtClick, clickPos)) {
+				playedMovie = true;
+				preloadedMovie.clear();
+				continue; // execution continues; the overlay plays on the card
+			}
+			debug("osmo hc mock: %s: playMovie '%s' could not play, continuing", sourceDesc, movieName.c_str());
+			continue;
+		}
+
 		if (wordEquals(w1s, w1e, "go") || wordEquals(w1s, w1e, "goto")) {
 			const char *q = w1e;
 			Common::String tok;
@@ -796,7 +881,6 @@ bool mockRunScript(MCHcstak *stack, MCHccard *card, const Common::String &body, 
 					} else {
 						debug("osmo hc mock: %s: go to this card (%u)", sourceDesc, card ? card->id : 0);
 						gotoShowCard(stack, card, sourceDesc);
-						return true; // halt: nothing continues after the switch
 					}
 				}
 				continue;
@@ -833,7 +917,7 @@ bool mockRunScript(MCHcstak *stack, MCHccard *card, const Common::String &body, 
 			Common::String stackName;
 			Common::String maybeOf;
 			bool maybeQuoted = false;
-			if (parseToken(&q, maybeOf, maybeQuoted) && maybeOf.equalsIgnoreCase("of")) {
+			if (parseToken(&q, maybeOf, maybeQuoted) && (maybeOf.equalsIgnoreCase("of") || maybeOf.equalsIgnoreCase("in"))) {
 				if (!parseToken(&q, tok, quoted) || !tok.equalsIgnoreCase("stack")) {
 					warning("osmo hc mock: %s: go to card id %u of %s: expected 'stack'", sourceDesc, cardId, tok.c_str());
 					return true; // first card mentioned wins, even unresolved: stop here
@@ -865,7 +949,7 @@ bool mockRunScript(MCHcstak *stack, MCHccard *card, const Common::String &body, 
 			if (wordEquals(w1s, w1e, kKnownVerbs[i])) {
 				debug("osmo hc mock: %s: verb '%s' not implemented yet", sourceDesc,
 				      Common::String(w1s, (uint32)(w1e - w1s)).c_str());
-				break;
+				continue;
 			}
 		}
 	}
@@ -874,14 +958,14 @@ bool mockRunScript(MCHcstak *stack, MCHccard *card, const Common::String &body, 
 
 } // End of anonymous namespace
 
-bool hc_mock_run_handler(MCHcstak *stack, MCHccard *card, const char *script, const char *handler, const char *label) {
+bool hc_mock_run_handler(MCHcstak *stack, MCHccard *card, const char *script, const char *handler, const char *label, const Common::Point &clickPos) {
 	Common::String body;
 	if (!extractHandler(script, handler, body))
 		return false;
 	debug("osmo hc: %s on %s (card %u)", label, handler, card ? card->id : 0);
 	debugPrintScript(label, script); // full owner script, indented (debug burst aid)
 	Common::String sourceDesc = Common::String::format("%s on%s", label, handler);
-	return mockRunScript(stack, card, body, sourceDesc.c_str());
+	return mockRunScript(stack, card, body, sourceDesc.c_str(), clickPos);
 }
 
 } // End of namespace Director

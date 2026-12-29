@@ -171,6 +171,16 @@ public:
 	void setHCCard(MCHcstak *stack, MCHccard *card);
 	MCHccard *getHCCard() const { return _hcCard; }
 
+	// HyperCard playMovie: play a Director movie as an overlay on the
+	// showing card (embedded, so it neither replaces the card nor resizes
+	// the stage). Only valid while a card/stack is showing; pure Director
+	// windows refuse it and play their movie as before. One at a time,
+	// played once (no looping). centerAt centres it on atPos (the click),
+	// otherwise it plays at (0, 0).
+	bool playHCMovie(const Common::String &name, bool centerAt, const Common::Point &atPos);
+	void stopHCMovie();
+	bool hcMovieIsPlaying() const { return _hcMovie != nullptr; }
+
 	void ensureMovieIsLoaded();
 
 	void setWindowType(int type) { _windowType = type; updateBorderType(); }
@@ -283,6 +293,11 @@ private:
 	MCHcstak *_hcStack;
 	MCHccard *_hcCard;
 	bool _hcDirty;
+	// The playMovie overlay (owned, embedded in this window). Origin is
+	// where the movie's top-left lands on the card surface.
+	Movie *_hcMovie;
+	Common::Point _hcMovieOrigin;
+	uint16 _hcMovieLastFrame;
 	Common::String _currentPath;
 	Common::StringArray _movieQueue;
 	int16 _startFrame;
@@ -293,6 +308,8 @@ private:
 	Common::String _soundsFilenameHint;
 
 private:
+	void stepHCMovie();
+	void compositeHCMovie(Graphics::ManagedSurface *blitTo);
 	static void drawChannelBox(Director::Movie *currentMovie, Graphics::ManagedSurface *blitTo, int selectedChannel);
 	void drawFrameCounter(Graphics::ManagedSurface *blitTo);
 

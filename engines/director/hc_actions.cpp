@@ -53,14 +53,14 @@ void hc_on_mouse_down(MCHcstak *stack, MCHccard *card, const Common::Point &card
 	if (button) {
 		const char *btnName = button->name ? button->name : "(noname)";
 		debug("osmo hc: mouseDown on button '%s' (id %u) at %d,%d", btnName, button->id, cardPos.x, cardPos.y);
-		hc_mock_run_handler(stack, card, button->script, "mousedown", "button");
+		hc_mock_run_handler(stack, card, button->script, "mousedown", "button", cardPos);
 		return;
 	}
 	debug("osmo hc: mouseDown on card %u at %d,%d", card->id, cardPos.x, cardPos.y);
-	if (hc_mock_run_handler(stack, card, card->script, "mousedown", "card"))
+	if (hc_mock_run_handler(stack, card, card->script, "mousedown", "card", cardPos))
 		return; // a goto fired: the background handler must not run against the new card
 	if (bkgd)
-		hc_mock_run_handler(stack, card, bkgd->script, "mousedown", "background");
+		hc_mock_run_handler(stack, card, bkgd->script, "mousedown", "background", cardPos);
 }
 
 void hc_on_mouse_up(MCHcstak *stack, MCHccard *card, const Common::Point &cardPos) {
@@ -73,14 +73,14 @@ void hc_on_mouse_up(MCHcstak *stack, MCHccard *card, const Common::Point &cardPo
 	if (button) {
 		const char *btnName = button->name ? button->name : "(noname)";
 		debug("osmo hc: mouseUp on button '%s' (id %u) at %d,%d", btnName, button->id, cardPos.x, cardPos.y);
-		hc_mock_run_handler(stack, card, button->script, "mouseup", "button");
+		hc_mock_run_handler(stack, card, button->script, "mouseup", "button", cardPos);
 		return;
 	}
 	debug("osmo hc: mouseUp on card %u at %d,%d", card->id, cardPos.x, cardPos.y);
-	if (hc_mock_run_handler(stack, card, card->script, "mouseup", "card"))
+	if (hc_mock_run_handler(stack, card, card->script, "mouseup", "card", cardPos))
 		return; // a goto fired: the background handler must not run against the new card
 	if (bkgd)
-		hc_mock_run_handler(stack, card, bkgd->script, "mouseup", "background");
+		hc_mock_run_handler(stack, card, bkgd->script, "mouseup", "background", cardPos);
 }
 
 void hc_on_idle(MCHcstak *stack, MCHccard *card) {
