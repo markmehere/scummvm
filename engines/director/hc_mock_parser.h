@@ -13,9 +13,11 @@ namespace Director {
 // (hc_mock_parser.cpp): real globals, put/add, if/else on variables,
 // and the play / go to card id commands faked against the stack's
 // sounds and cards. `label` names the script owner ("card",
-// "background", "button") in logs. Returns true when execution must
-// halt entirely (a "go to" fired): no further handler runs for the
-// current event.
+// "background", "button") in logs. Simplified contract (the real
+// parser replaces this): the first "go to card" ends the handler and
+// the whole dispatch -- statements after it do not run in anybody's
+// context -- while the first named "play" sounds ("play stop"
+// re-arms that). Returns true when a goto halted execution.
 bool hc_mock_run_handler(MCHcstak *stack, MCHccard *card, const char *script, const char *handler, const char *label);
 
 } // End of namespace Director

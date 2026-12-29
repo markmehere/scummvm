@@ -498,6 +498,10 @@ Common::Error DirectorEngine::run() {
 	MCInitialize();
 	MCS_init();
 	X_open(0, nullptr, nullptr);
+	// Collected by hc_dump_stack_json() while dumping (deduped background
+	// bitmaps). Nothing consumes it any more -- browsing uses
+	// _hcInterestingCards -- but the dump API takes the array.
+	Common::Array<MCHcbmap *> backgrounds;
 	for (uint i = 0; i < hcStackPaths.size(); ++i) {
 		MCHcstak *stack = nullptr; // owned by _hcStacks from here on
 		IO_stat stat = hc_import_buffer(hcStackPaths[i], stack);
@@ -509,8 +513,11 @@ Common::Error DirectorEngine::run() {
 		if (stack) {
 			_hcStacks.push_back(stack);
 			hcStackOkPaths.push_back(hcStackPaths[i]);
-			// hc_dump_stack_bmaps(stack, hcStackPaths[i], i);
-			// hc_dump_stack_json(stack, hcStackPaths[i], i, backgrounds);
+			// Dumps run at startup on purpose: the BMP/JSON/aiff dump is
+			// our debugging reference for stack contents, even though
+			// nothing consumes it while browsing.
+			hc_dump_stack_bmaps(stack, hcStackPaths[i], i);
+			hc_dump_stack_json(stack, hcStackPaths[i], i, backgrounds);
 			hc_populate_interesting(stack, hcStackPaths[i], i, _hcInterestingCards);
 		}
 	}

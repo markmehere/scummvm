@@ -16,14 +16,16 @@ namespace Director {
 
 namespace {
 
-// Hit-test frontmost first. The imported list is in file order, which
-// is back-to-front: MCHcbkgd/MCHccard::build() in the full importer
-// appends each control to its group in that order, and later controls
-// draw (and hit-test) on top of earlier ones. Walking forward from the
-// head therefore grabs the backmost button first -- fatal for the
-// common full-card backdrop button (e.g. id 9, 0,0,513,343 at list
-// index 0), which would swallow every click meant for the buttons
-// drawn over it. So start at the tail and walk prev().
+// Hit-test order (the whole click dispatch stops at the first hit):
+// card buttons from the last list index backwards to the first, then
+// background buttons the same way, tail first. The imported lists are
+// in file order, back-to-front (later controls draw on top), so
+// walking forward from the head would grab the backmost button first
+// -- fatal for the common full-card backdrop button (e.g. id 9,
+// 0,0,513,343 at list index 0), which would swallow every click meant
+// for the buttons drawn over it. Hence tail-first via prev().
+// Invisible buttons never hit (HC_B_INVISIBLE): a hidden full-card
+// button would otherwise swallow the click exactly like the backdrop.
 MCHcbutton *buttonAt(MCHcbutton *buttons, const Common::Point &pos) {
 	if (!buttons)
 		return nullptr;
@@ -56,7 +58,7 @@ void hc_on_mouse_down(MCHcstak *stack, MCHccard *card, const Common::Point &card
 	}
 	debug("osmo hc: mouseDown on card %u at %d,%d", card->id, cardPos.x, cardPos.y);
 	if (hc_mock_run_handler(stack, card, card->script, "mousedown", "card"))
-		return; // a goto fired: nothing continues after the switch
+		return; // a goto fired: the background handler must not run against the new card
 	if (bkgd)
 		hc_mock_run_handler(stack, card, bkgd->script, "mousedown", "background");
 }
@@ -76,7 +78,7 @@ void hc_on_mouse_up(MCHcstak *stack, MCHccard *card, const Common::Point &cardPo
 	}
 	debug("osmo hc: mouseUp on card %u at %d,%d", card->id, cardPos.x, cardPos.y);
 	if (hc_mock_run_handler(stack, card, card->script, "mouseup", "card"))
-		return; // a goto fired: nothing continues after the switch
+		return; // a goto fired: the background handler must not run against the new card
 	if (bkgd)
 		hc_mock_run_handler(stack, card, bkgd->script, "mouseup", "background");
 }
@@ -88,8 +90,10 @@ void hc_on_idle(MCHcstak *stack, MCHccard *card) {
 	// (in real HyperCard the message passes card -> background -> stack
 	// until handled; the mock simply runs both). Called once after every
 	// card advance, so a card's idle music/sound starts when it shows.
+	// A goto in the card handler halts: the background handler below
+	// belongs to the card we just left.
 	if (hc_mock_run_handler(stack, card, card->script, "idle", "card"))
-		return; // a goto fired: nothing continues after the switch
+		return;
 	MCHcbkgd *bkgd = stack->getbkgd(card->bkgdid);
 	if (bkgd)
 		hc_mock_run_handler(stack, card, bkgd->script, "idle", "background");

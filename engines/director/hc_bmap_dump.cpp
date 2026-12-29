@@ -84,7 +84,7 @@ Common::String sanitisedStackName(const Common::Path &stackPath, uint stackIndex
 	}
 	if (name.empty())
 		name = "stack";
-	return Common::String::format("%s-%u", name.c_str(), stackIndex);
+	return Common::String::format("%s", name.c_str());
 }
 
 void put16(byte *p, uint16 v) {
@@ -222,6 +222,61 @@ uint32 dumpBmapsFiltered(MCHcbmap *bmaps, const Common::Path &stackPath, uint st
 	return written;
 }
 
+// "name-id" ("id" alone when unnamed), sanitised the same way as
+// soundFileStem() in hc_stack_dump.cpp: HyperCard finds icons and
+// cursors by name, so the name leads and the id only disambiguates
+// (and guarantees uniqueness: ids are unique per type in the fork).
+Common::String bmapFileStem(const MCHcbmap *bmap) {
+	Common::String name;
+	if (bmap->m_name) {
+		MCAutoStringRefAsCString t_name_str;
+		/* UNCHECKED */ t_name_str.Lock(MCNameGetString(bmap->m_name));
+		const char *t_name = *t_name_str;
+		if (t_name)
+			name = t_name;
+	}
+	for (uint i = 0; i < name.size(); ++i) {
+		char c = name[i];
+		if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+		      (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-'))
+			name.setChar('_', i);
+	}
+	if (name.size() > 200)
+		name.erase(200);
+	if (name.empty())
+		return Common::String::format("%u", (unsigned)bmap->id);
+	return Common::String::format("%s-%u", name.c_str(), (unsigned)bmap->id);
+}
+
+// Write an icons or cursors list to its own subdirectory, named by
+// bmapFileStem(). Borrowed, like hc_dump_bmaps(): the stack's lists
+// are not touched, and no directory is created for an empty list.
+// Icons have no mask plane, so they come out black on pink; cursors
+// carry both planes (image and mask), so black/white/pink. A cursor's
+// hot spot (xhot/yhot) has no BMP representation and is not recorded.
+uint32 dumpNamedBmaps(MCHcbmap *bmaps, const char *subDir, const char *kind,
+                      const Common::Path &stackPath, uint stackIndex) {
+	Common::String dir = hc_dump_dir_for_stack(stackPath, stackIndex) + "/" + subDir;
+	makeDir(dir);
+
+	uint32 written = 0;
+	MCHcbmap *first = bmaps;
+	MCHcbmap *bmap = first;
+	do {
+		Common::String path = dir + "/" + bmapFileStem(bmap) + ".bmp";
+		if (writeBmp(bmap, path))
+			written++;
+		else
+			warning("hc_dump_stack_bmaps: no pixels to write for %s %u of '%s'",
+				kind, bmap->id, stackPath.toString('/').c_str());
+		bmap = bmap->next();
+	} while (bmap && bmap != first);
+
+	debug("osmo hc %ss: wrote %u BMP file(s) for '%s' to '%s'",
+		kind, written, stackPath.toString('/').c_str(), dir.c_str());
+	return written;
+}
+
 } // End of anonymous namespace
 
 Common::String hc_dump_dir_for_stack(const Common::Path &stackPath, uint stackIndex) {
@@ -293,6 +348,10 @@ uint32 hc_dump_stack_bmaps(MCHcstak *stack, const Common::Path &stackPath, uint 
 	MCHcbmap *copies = stack->dumpbmaps();
 	uint32 written = copies ? dumpBmapsFiltered(copies, stackPath, stackIndex, stack) : 0;
 	hc_free_bmaps(copies);
+	if (stack->icons)
+		written += dumpNamedBmaps(stack->icons, "icons", "icon", stackPath, stackIndex);
+	if (stack->cursors)
+		written += dumpNamedBmaps(stack->cursors, "cursors", "cursor", stackPath, stackIndex);
 	return written;
 }
 

@@ -174,6 +174,28 @@ static const byte macCursorCrossBar[] = {
 	3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3,
 };
 
+// HyperCard hand cursor, from osmo/Hand-128.bmp (16x16): black outline (0),
+// white fill (1), magenta key (3). Hotspot is the first black pixel of
+// row 0, at (6, 0), so the fingertip tracks the mouse.
+static const byte macCursorHand[] = {
+	3, 3, 3, 3, 3, 3, 0, 0, 0, 3, 3, 3, 3, 3, 3, 3,
+	3, 3, 3, 3, 3, 0, 1, 1, 0, 0, 3, 3, 3, 3, 3, 3,
+	3, 3, 3, 3, 3, 0, 1, 1, 0, 0, 3, 3, 3, 3, 3, 3,
+	3, 3, 3, 3, 3, 0, 1, 1, 0, 0, 3, 3, 3, 3, 3, 3,
+	3, 3, 3, 3, 3, 0, 1, 1, 0, 0, 3, 3, 3, 3, 3, 3,
+	3, 3, 3, 3, 3, 0, 1, 1, 0, 0, 3, 3, 3, 3, 3, 3,
+	3, 0, 0, 0, 3, 0, 1, 1, 0, 0, 0, 0, 0, 3, 3, 3,
+	0, 1, 1, 0, 0, 0, 1, 1, 0, 1, 0, 1, 0, 0, 0, 3,
+	3, 0, 1, 1, 0, 0, 1, 1, 0, 1, 0, 1, 0, 1, 0, 0,
+	3, 3, 0, 1, 1, 0, 1, 1, 1, 1, 1, 1, 0, 1, 0, 0,
+	3, 3, 0, 1, 1, 0, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0,
+	3, 3, 3, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0,
+	3, 3, 3, 3, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0,
+	3, 3, 3, 3, 0, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 3,
+	3, 3, 3, 3, 3, 0, 1, 1, 1, 1, 1, 1, 1, 0, 0, 3,
+	3, 3, 3, 3, 3, 0, 1, 1, 1, 1, 1, 1, 1, 0, 0, 3
+};
+
 template<typename T>
 class MacDrawPrimitives : public Primitives {
 public:
@@ -1390,6 +1412,10 @@ void MacWindowManager::pushCursor(MacCursorType type, Cursor *cursor) {
 		CursorMan.pushCursor(macCursorWatch, 11, 16, 5, 8, 3);
 		CursorMan.pushCursorPalette(cursorPalette, 0, 2);
 		break;
+	case kMacCursorHand:
+		CursorMan.pushCursor(macCursorHand, 16, 16, 6, 0, 3);
+		CursorMan.pushCursorPalette(cursorPalette, 0, 2);
+		break;
 	case kMacCursorCustom:
 		if (!cursor) {
 			warning("MacWindowManager::pushCursor(): Custom cursor signified but not provided");
@@ -1429,6 +1455,10 @@ void MacWindowManager::replaceCursor(MacCursorType type, Cursor *cursor) {
 		break;
 	case kMacCursorWatch:
 		CursorMan.replaceCursor(macCursorWatch, 11, 16, 5, 8, 3);
+		CursorMan.replaceCursorPalette(cursorPalette, 0, 2);
+		break;
+	case kMacCursorHand:
+		CursorMan.replaceCursor(macCursorHand, 16, 16, 6, 0, 3);
 		CursorMan.replaceCursorPalette(cursorPalette, 0, 2);
 		break;
 	case kMacCursorCustom:
@@ -1481,6 +1511,13 @@ bool MacWindowManager::getBuiltInCursorData(MacCursorType type, const byte *&dat
 		data = macCursorWatch;
 		hotspotX = 5;
 		hotspotY = 8;
+		return true;
+	case kMacCursorHand:
+		data = macCursorHand;
+		w = 16;
+		h = 16;
+		hotspotX = 6;
+		hotspotY = 0;
 		return true;
 	case kMacCursorCustom:
 	case kMacCursorOff:

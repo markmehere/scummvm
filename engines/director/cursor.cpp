@@ -34,11 +34,11 @@
 
 namespace Director {
 
-Cursor::Cursor() {
+Cursor::Cursor(Graphics::MacCursorType defaultType) {
 	_keyColor = 0xff;
 
 	_cursorResId = Datum(0);
-	_cursorType = Graphics::kMacCursorArrow;
+	_cursorType = defaultType;
 
 	_usePalette = false;
 }

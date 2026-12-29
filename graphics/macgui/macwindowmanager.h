@@ -73,6 +73,7 @@ enum MacCursorType {
 	kMacCursorCrossHair,
 	kMacCursorCrossBar,
 	kMacCursorWatch,
+	kMacCursorHand,
 	kMacCursorCustom,
 	kMacCursorOff
 };

@@ -107,8 +107,9 @@ bool DirectorEngine::processEvents(bool captureClick, bool skipWindowManager) {
 			case Common::EVENT_MOUSEMOVE:
 				if (_cursorWindow) {
 					// The cursor is no longer in a window.
-					// Set it to the default arrow cursor.
-					_wm->replaceCursor(Graphics::kMacCursorArrow);
+					// Set it to the default arrow cursor (hand while an
+					// HC card is showing, matching showHCCard()).
+					_wm->replaceCursor(_stage && _stage->getHCCard() ? Graphics::kMacCursorHand : Graphics::kMacCursorArrow);
 					_cursorWindow = nullptr;
 				}
 				break;
@@ -154,9 +155,18 @@ void DirectorEngine::showHCCard(MCHcstak *stack, MCHccard *card) {
 		return;
 	setCurrentWindow(_stage);
 	g_lingo->switchStateFromWindow();
+	_prevStack = _activeStack; // for a future fade: what we are leaving
+	_prevCard = _activeCard;
 	_activeStack = stack;
 	_activeCard = card;
 	_currentWindow->setHCCard(stack, card); // supersedes any queued movie and stops its sound
+	// HyperCard's default cursor is the hand, and no HyperCard stack
+	// ships one (hence the builtin). Director movies have no card up
+	// (Window::setNextMovie clears it and restores the arrow), so this
+	// never leaks into a movie. Set it here, not via a Director Cursor:
+	// while a card is held Window::render() never reaches
+	// Score::renderCursor().
+	_wm->replaceCursor(Graphics::kMacCursorHand);
 }
 
 void DirectorEngine::browseAdvance() {

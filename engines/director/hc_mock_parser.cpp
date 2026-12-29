@@ -23,7 +23,10 @@
 // prescanned, and used when the variable itself is still empty at the
 // point of use (so "go to card id nextCard" still works when the branch
 // that would have set nextCard was not taken). A goto shows the target
-// card, runs its onIdle once (depth-capped), and halts the dispatch.
+// card, runs its onIdle once, and halts the dispatch: nothing after it
+// runs, and no background handler follows it. (Continuing after a goto
+// in the new card's context was tried and regressed navigation: the
+// old card's remaining handlers still fired against the new card.)
 
 #include <cctype>
 #include <cstring>
@@ -314,6 +317,30 @@ MCHcstak *findStackByName(const Common::String &name) {
 int gotoDepth = 0;
 const int kMaxGotoDepth = 8;
 
+// Dead cards: cards we must never land on. Purely a navigation list --
+// a "go to" naming one is skipped and execution continues with the
+// next statement, so the script's following goto (if any) still fires.
+// EDIT ME: add a card id per line as new dead cards are found.
+//
+// 21267 (CO.4): the wait card. CO.4/20894's background script is
+//   go to card id 21267
+//   wait 20
+//   visual dissolve
+//   go to card id 22264
+// i.e. 21267 is a momentary pass-through (full-screen bitmap, no
+// script, no buttons): in HyperCard the wait+dissolve carries straight
+// on to 22264, but halt-on-first-goto strands us on it forever.
+const uint32 kDeadCardIds[] = {
+	21267,
+};
+
+bool isDeadCard(uint32 cardId) {
+	for (uint i = 0; i < sizeof(kDeadCardIds) / sizeof(kDeadCardIds[0]); ++i)
+		if (kDeadCardIds[i] == cardId)
+			return true;
+	return false;
+}
+
 // ---- the variable system -------------------------------------------------
 
 // Globals outlive handlers and cards, as in HyperCard. Keys are
@@ -478,6 +505,13 @@ void prescanFirstPuts(const Common::String &body, MockVars &vars) {
 // Evaluate `if <var> is [not] <value>`: the variable's raw current
 // value (no first-put fallback: "if MUSIC is empty" must be honest),
 // compared case-insensitively, numerically when both sides are ints.
+// Anything else ("if the Time is not OLDTIME", properties, functions)
+// is unsupported and assumed false: only the simple variable form is
+// evaluated, everything else takes the else branch. One property is
+// evaluated for real: `the sound`, which guards the common
+// `if the sound is "done" then play ...` idiom -- "done" when the
+// HyperCard channel is idle, so a Cow-style one-shot plays exactly
+// when nothing else is sounding.
 bool evalCondition(MockVars &vars, const char *line, const char *sourceDesc) {
 	const char *p = line;
 	const char *w1s, *w1e;
@@ -485,6 +519,26 @@ bool evalCondition(MockVars &vars, const char *line, const char *sourceDesc) {
 	p = w1e;
 	Common::String varTok, kwTok, valTok;
 	bool quoted = false;
+	{ // `if the sound is [not] <value>`: the one supported property.
+		const char *q = p;
+		Common::String t1, t2, t3, val;
+		bool q1 = false, q2 = false, q3 = false, qv = false;
+		if (parseToken(&q, t1, q1) && t1.equalsIgnoreCase("the") &&
+		    parseToken(&q, t2, q2) && t2.equalsIgnoreCase("sound") &&
+		    parseToken(&q, t3, q3) && t3.equalsIgnoreCase("is")) {
+			bool negated = false;
+			if (!parseToken(&q, val, qv))
+				return false;
+			if (!qv && val.equalsIgnoreCase("not")) {
+				negated = true;
+				if (!parseToken(&q, val, qv))
+					return false;
+			}
+			Common::String left = hc_sound_is_playing() ? "playing" : "done";
+			bool result = left.equalsIgnoreCase(resolveToken(vars, val, qv));
+			return negated ? !result : result;
+		}
+	}
 	if (!parseToken(&p, varTok, quoted) || !parseToken(&p, kwTok, quoted) ||
 	    !kwTok.equalsIgnoreCase("is")) {
 		debug("osmo hc mock: %s: unsupported if condition '%s'", sourceDesc, line);
@@ -539,8 +593,9 @@ void gotoShowCard(MCHcstak *stack, MCHccard *card, const char *sourceDesc) {
 }
 
 // Run a handler body line by line (see file header). Returns true when
-// execution must halt entirely: a "go to" (successful or not) ends the
-// dispatch, so no further handler runs after the switch.
+// execution must halt entirely: the first "go to card" ends the handler
+// (and, via hc_actions, the dispatch), so no statement after it runs
+// and no outer handler (background after card) follows the switch.
 bool mockRunScript(MCHcstak *stack, MCHccard *card, const Common::String &body, const char *sourceDesc) {
 	MockVars vars;
 	prescanFirstPuts(body, vars);
@@ -736,9 +791,13 @@ bool mockRunScript(MCHcstak *stack, MCHccard *card, const Common::String &body, 
 				Common::String tok2;
 				bool q2 = false;
 				if (parseToken(&q, tok2, q2) && tok2.equalsIgnoreCase("card")) {
-					debug("osmo hc mock: %s: go to this card (%u)", sourceDesc, card ? card->id : 0);
-					gotoShowCard(stack, card, sourceDesc);
-					return true;
+					if (card && isDeadCard(card->id)) {
+						debug("osmo hc mock: %s: go to this card (%u) blocked: dead card, continuing", sourceDesc, card->id);
+					} else {
+						debug("osmo hc mock: %s: go to this card (%u)", sourceDesc, card ? card->id : 0);
+						gotoShowCard(stack, card, sourceDesc);
+						return true; // halt: nothing continues after the switch
+					}
 				}
 				continue;
 			}
@@ -763,6 +822,12 @@ bool mockRunScript(MCHcstak *stack, MCHccard *card, const Common::String &body, 
 			for (uint i = 0; i < idText.size(); ++i)
 				cardId = cardId * 10 + (uint32)(idText[i] - '0');
 			(void)saveQ;
+			if (isDeadCard(cardId)) {
+				// Dead card: do not land on it and do not halt -- the
+				// script's next statements (wait/visual/next goto) run.
+				debug("osmo hc mock: %s: go to card id %u blocked: dead card, continuing", sourceDesc, cardId);
+				continue;
+			}
 
 			MCHcstak *targetStack = stack; // no "of": the active stack
 			Common::String stackName;
@@ -771,7 +836,7 @@ bool mockRunScript(MCHcstak *stack, MCHccard *card, const Common::String &body, 
 			if (parseToken(&q, maybeOf, maybeQuoted) && maybeOf.equalsIgnoreCase("of")) {
 				if (!parseToken(&q, tok, quoted) || !tok.equalsIgnoreCase("stack")) {
 					warning("osmo hc mock: %s: go to card id %u of %s: expected 'stack'", sourceDesc, cardId, tok.c_str());
-					return true;
+					return true; // first card mentioned wins, even unresolved: stop here
 				}
 				if (!parseToken(&q, stackName, quoted)) {
 					warning("osmo hc mock: %s: go to card id %u of stack: missing stack name", sourceDesc, cardId);
@@ -788,7 +853,7 @@ bool mockRunScript(MCHcstak *stack, MCHccard *card, const Common::String &body, 
 			if (!targetCard) {
 				warning("osmo hc mock: %s: go to card id %u: no such card in stack '%s'", sourceDesc, cardId,
 				        targetStack->name ? targetStack->name : "(noname)");
-				return true;
+				return true; // first card mentioned wins, even unresolved: stop here
 			}
 			debug("osmo hc mock: %s: go to card id %u%s%s", sourceDesc, cardId,
 			      stackName.empty() ? "" : " of stack ", stackName.c_str());

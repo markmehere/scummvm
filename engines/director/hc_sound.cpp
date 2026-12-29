@@ -47,6 +47,9 @@ bool isAllDigits(const Common::String &s) {
 	return true;
 }
 
+// HyperCard sound names are case-insensitive ("clock" in a script finds
+// "Clock"/"CLOCK" in the stack): plain equalsIgnoreCase is the whole
+// comparison, no trimming/normalising needed.
 MCHcsnd *findSound(MCHcstak *stack, const Common::String &name) {
 	if (!stack || !stack->snds)
 		return nullptr;
@@ -67,11 +70,27 @@ void hc_stop_sound() {
 		g_director->getStage()->getSoundManager()->stopSound(kHCSoundChannel);
 }
 
+bool hc_sound_is_playing() {
+	if (g_director && g_director->getStage())
+		return g_director->getStage()->getSoundManager()->isChannelActive(kHCSoundChannel);
+	return false;
+}
+
 bool hc_play_sound_named(MCHcstak *stack, const Common::String &name) {
 	if (!stack || name.empty())
 		return false;
 
 	MCHcsnd *snd = findSound(stack, name);
+	if (!snd && g_director) {
+		// Not in the script's own stack: HyperCard scripts routinely play
+		// sounds that live in a resource stack (CO.Hard_Disk scripts play
+		// "DogLaugh", which ships in CO.Resource). Search every other
+		// loaded stack by name before giving up. (Numeric ids are not
+		// searched cross-stack: ids are only unique within a stack.)
+		for (uint i = 0; i < g_director->_hcStacks.size() && !snd; ++i)
+			if (g_director->_hcStacks[i] != stack)
+				snd = findSound(g_director->_hcStacks[i], name);
+	}
 	if (!snd && isAllDigits(name)) {
 		uint32 wantedId = 0;
 		sscanf(name.c_str(), "%u", &wantedId);
@@ -86,7 +105,7 @@ bool hc_play_sound_named(MCHcstak *stack, const Common::String &name) {
 		}
 	}
 	if (!snd) {
-		warning("osmo hc sound: no sound named '%s' in stack '%s'", name.c_str(), stack->name ? stack->name : "(noname)");
+		warning("osmo hc sound: no sound named '%s' in stack '%s' or any other loaded stack", name.c_str(), stack->name ? stack->name : "(noname)");
 		return false;
 	}
 	if (!snd->data || snd->size == 0 || snd->rate == 0 ||

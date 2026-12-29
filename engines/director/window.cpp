@@ -589,6 +589,11 @@ bool Window::setNextMovie(Common::String &movieFilenameRaw) {
 	_hcStack = nullptr;
 	_hcCard = nullptr;
 	_hcDirty = false;
+	// Leaving any HC card: drop the HyperCard hand cursor. The movie's
+	// Score::renderCursor() takes over from here (force updates on frame
+	// changes), so the arrow is only the interim default.
+	if (g_director->_wm)
+		g_director->_wm->replaceCursor(Graphics::kMacCursorArrow);
 	_fileName = findMoviePath(movieFilenameRaw);
 
 	bool fileExists = false;

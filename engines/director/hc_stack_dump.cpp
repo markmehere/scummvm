@@ -628,8 +628,8 @@ bool isExcludedStack(const Common::Path &stackPath, uint stackIndex) {
 	Common::String base = stackPath.baseName();
 	if (base == "CO.Intro" || base == "CO.Resource")
 		return true;
-	Common::String dumpName = Common::String::format("%s-%u", base.c_str(), stackIndex);
-	return dumpName == "CO.Intro-1" || dumpName == "CO.Resource-0";
+	Common::String dumpName = Common::String::format("%s", base.c_str());
+	return dumpName == "CO.Intro" || dumpName == "CO.Resource";
 }
 
 // Add a card's background bitmap to the collected set, once only. A card
@@ -761,7 +761,9 @@ uint32 hc_dump_stack_json(MCHcstak *stack, const Common::Path &stackPath, uint s
 		}
 	}
 
-	// ---- cards/: card JSON, its background + background bitmap alongside
+	writeScriptsFile(dir + "/stack-scripts.txt", stack->name, stack->script, nullptr, nullptr);
+
+		// ---- cards/: card JSON, its background + background bitmap alongside
 	// it, and the card/background script .txt files ----
 	if (stack->hccards) {
 		uint32 seq = 0;

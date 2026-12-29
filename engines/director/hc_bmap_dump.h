@@ -76,9 +76,11 @@ void hc_free_bmaps(MCHcbmap *bmaps);
 void hc_delete_stack(MCHcstak *stack);
 
 // Dump a retained stack's non-background bitmaps (via its dumpbmaps()
-// copy, freed here) to bitmaps/. Background bitmaps are omitted here;
-// hc_dump_stack_json() copies those alongside their cards instead.
-// Returns the number of files written, as hc_dump_bmaps() does.
+// copy, freed here) to bitmaps/, and its icons and cursors, when it
+// has any, to icons/ and cursors/ as "<name>-<id>.bmp" (id alone when
+// unnamed). Background bitmaps are omitted here; hc_dump_stack_json()
+// copies those alongside their cards instead.
+// Returns the total number of files written across all three.
 uint32 hc_dump_stack_bmaps(MCHcstak *stack, const Common::Path &stackPath, uint stackIndex);
 
 // Drawing bitmaps/cards to a surface lives in hc_render.h, not here:

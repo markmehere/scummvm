@@ -40,7 +40,12 @@ struct CursorRef;
 
 class Cursor : public Graphics::MacCursor {
  public:
-	Cursor();
+	// Director movies default to the arrow. HyperCard stacks default to
+	// the hand, but HC cards bypass Score/Cursor entirely (see
+	// DirectorEngine::showHCCard), so this only lets a caller that
+	// constructs a Cursor for an HC context say so; the visible cursor
+	// while a card is showing is set on the MacWindowManager instead.
+	Cursor(Graphics::MacCursorType defaultType = Graphics::kMacCursorArrow);
 
 	CursorRef getRef();
 

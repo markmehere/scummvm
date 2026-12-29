@@ -272,7 +272,13 @@ public:
 	// it was reached by advancing.
 	MCHcstak *_activeStack = nullptr;
 	MCHccard *_activeCard = nullptr;
-	// Show any card on the stage (sets _activeStack/_activeCard). Stops no
+	// The card showing before the last switch (borrowed, like _active*).
+	// Kept so a future visual fade can composite old -> new; nothing
+	// reads it yet. showHCCard() is the only place that moves these.
+	MCHcstak *_prevStack = nullptr;
+	MCHccard *_prevCard = nullptr;
+	// Show any card on the stage (prev <- active, then sets
+	// _activeStack/_activeCard). Stops no
 	// sound: a script "go to" must let a just-started sound survive the
 	// switch (browseAdvance stops sound itself, before calling this).
 	// Does not run onIdle and does not move _browseIndex: callers decide both.

@@ -26,6 +26,10 @@ bool hc_play_sound_named(MCHcstak *stack, const Common::String &name);
 // Stop the HyperCard sound channel, if anything is playing there.
 void hc_stop_sound();
 
+// True while a HyperCard sound is playing on kHCSoundChannel. Backs
+// the mock parser's `the sound is "done"` test (see hc_mock_parser.cpp).
+bool hc_sound_is_playing();
+
 } // End of namespace Director
 
 #endif
