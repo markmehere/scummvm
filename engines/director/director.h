@@ -285,6 +285,12 @@ public:
 	void showHCCard(MCHcstak *stack, MCHccard *card);
 	// Set by processEvents() on EVENT_RBUTTONDOWN; consumed by browseAdvance().
 	bool _rightButtonDown = false;
+	// While a right-button down/up is being dispatched, and through the
+	// onIdle of the card browseAdvance() then shows: script "go to" is
+	// suppressed (see gotoShowCard), so a right click changes cards
+	// exactly once (the browse advance) instead of also following the
+	// script's own goto/idle chain. Left clicks are unaffected.
+	bool _hcRightClickSuppressGoto = false;
 	// Set by run() when step() reports the movie ended; consumed likewise.
 	bool _movieEnded = false;
 	// True while run() is inside step(): defers browseAdvance() out of

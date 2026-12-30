@@ -177,8 +177,8 @@ public:
 	// windows refuse it and play their movie as before. One at a time,
 	// played once (no looping). centerAt centres it on atPos (the click),
 	// otherwise it plays at (0, 0).
-	bool playHCMovie(const Common::String &name, bool centerAt, const Common::Point &atPos);
-	void stopHCMovie();
+	bool playHCMovie(const Common::String &name, bool centerAt, const Common::Point &atPos, bool persistAfterFinish = false, bool noClear = false);
+	void stopHCMovie(bool keepPersistedFrame = false);
 	bool hcMovieIsPlaying() const { return _hcMovie != nullptr; }
 
 	void ensureMovieIsLoaded();
@@ -298,6 +298,10 @@ private:
 	Movie *_hcMovie;
 	Common::Point _hcMovieOrigin;
 	uint16 _hcMovieLastFrame;
+	bool _hcMoviePersist;
+	bool _hcMovieNoClear; // movienoclear: suppresses the active-rect whitening in render()
+	Common::Rect _hcMovieActiveRect; // union of bboxes of sprites that change between frames (movie coords)
+	Graphics::ManagedSurface *_hcPersistSurface;
 	Common::String _currentPath;
 	Common::StringArray _movieQueue;
 	int16 _startFrame;

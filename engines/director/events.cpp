@@ -62,8 +62,12 @@ bool DirectorEngine::processEvents(bool captureClick, bool skipWindowManager) {
 
 	Common::Event event;
 	while (pollEvent(event)) {
-		if (event.type == Common::EVENT_RBUTTONDOWN)
+		if (event.type == Common::EVENT_RBUTTONDOWN) {
 			_rightButtonDown = true; // before the DT-ignore continue below, so ImGui mouse capture cannot swallow a card advance
+			_hcRightClickSuppressGoto = true; // cleared after the HC dispatch below
+		} else if (event.type == Common::EVENT_RBUTTONUP) {
+			_hcRightClickSuppressGoto = true; // cleared after the HC dispatch below
+		}
 
 		// HyperCard pass-off: while a stack/card is showing, mouse actions
 		// go to hc_actions (mock onMouseDown/onMouseUp, incl. button hits)
@@ -80,6 +84,7 @@ bool DirectorEngine::processEvents(bool captureClick, bool skipWindowManager) {
 			else
 				hc_on_mouse_up(_activeStack, _activeCard, cardPos);
 		}
+		_hcRightClickSuppressGoto = false; // dispatch is synchronous: the suppression covered exactly this event
 
 		if (Director::DT::isMouseInputIgnored()) {
 			if (Common::isMouseEvent(event)) {
@@ -136,15 +141,22 @@ bool DirectorEngine::processEvents(bool captureClick, bool skipWindowManager) {
 		}
 	}
 
-	// Osmo browsing: a fresh right click, or the intro movie ending last
-	// step(), shows the next card. Deferred while inside step() (re-entrant
-	// calls from Lingo hooks only record _rightButtonDown), and skipped on
-	// the captureClick early returns above, so palette/transitions/loads
-	// never advance mid-effect.
+	// Osmo browsing: a right click, or the intro movie ending last step(),
+	// shows the next card via browseAdvance(). On a right click the script
+	// goto suppression stays on through browseAdvance()'s onIdle, so the
+	// browse advance is the only card change (idle sounds still play).
+	// Deferred while inside step() (re-entrant calls from Lingo hooks only
+	// record _rightButtonDown), and skipped on the captureClick early
+	// returns above, so palette/transitions/loads never advance mid-effect.
 	if (!_inStep && !shouldQuit() && (_rightButtonDown || _movieEnded)) {
+		bool movieEnded = _movieEnded;
+		bool rightClick = _rightButtonDown;
 		_rightButtonDown = false;
 		_movieEnded = false;
+		if (rightClick && !movieEnded)
+			_hcRightClickSuppressGoto = true;
 		browseAdvance();
+		_hcRightClickSuppressGoto = false;
 	}
 
 	return false;

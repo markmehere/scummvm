@@ -615,7 +615,14 @@ struct IfFrame {
 };
 
 // Show a card reached by goto and run its onIdle once (depth-capped).
+// Suppressed while a right click is being dispatched (see
+// DirectorEngine::_hcRightClickSuppressGoto): the handler still halts
+// as if the goto had fired, but the card does not change.
 void gotoShowCard(MCHcstak *stack, MCHccard *card, const char *sourceDesc) {
+	if (g_director->_hcRightClickSuppressGoto) {
+		debug("osmo hc mock: %s: goto suppressed (right click) to card %u", sourceDesc, card ? card->id : 0);
+		return;
+	}
 	if (gotoDepth >= kMaxGotoDepth) {
 		warning("osmo hc mock: %s: goto chain too deep, onIdle skipped on card %u", sourceDesc, card ? card->id : 0);
 		return;
@@ -793,18 +800,10 @@ bool mockRunScript(MCHcstak *stack, MCHccard *card, const Common::String &body, 
 			continue;
 		}
 
-		if (wordEquals(w1s, w1e, "playmovie")) {
-			// playMovie "name" [, option ...]  |  playMovie option ...
-			// (nameless: plays the moviepreload name from this run).
-			// Only movielocation (centre on the click; its h, v are
-			// ignored) and moviepreload (remember, don't play) act;
-			// every other option and its arguments -- movienoclear,
-			// movienoupdate, movieloop (movies never loop), movieclick,
-			// moviebackground, movienosound, movietempo N, movierange
-			// s,e -- fall through and are ignored.
+		if (wordEquals(w1s, w1e, "playmovie")) {\
 			const char *q = w1e;
 			Common::String movieName;
-			bool centreAtClick = false, preloadOnly = false, stopMovie = false;
+			bool centreAtClick = false, preloadOnly = false, stopMovie = false, persistAfterFinish = false, noClear = false;
 			bool firstToken = true;
 			for (;;) {
 				while (*q == ' ' || *q == '\t' || *q == ',' || *q == '\r')
@@ -822,6 +821,10 @@ bool mockRunScript(MCHcstak *stack, MCHccard *card, const Common::String &body, 
 				} else if (!quoted) {
 					if (tok.equalsIgnoreCase("movielocation"))
 						centreAtClick = true;
+					else if (tok.equalsIgnoreCase("movienoupdate"))
+						persistAfterFinish = true;
+					else if (tok.equalsIgnoreCase("movienoclear"))
+						noClear = true;
 					else if (tok.equalsIgnoreCase("moviepreload"))
 						preloadOnly = true;
 					else if (tok.equalsIgnoreCase("movieclose") || tok.equalsIgnoreCase("moviestop"))
@@ -839,6 +842,12 @@ bool mockRunScript(MCHcstak *stack, MCHccard *card, const Common::String &body, 
 			}
 			if (movieName.empty())
 				movieName = preloadedMovie; // nameless follow-up to a preload
+			// Special case: a movie named exactly "Lamp" (case-sensitive)
+			// never gets movienoclear, even when specified; "lamp"/"LAMP"
+			// do. Applied after name resolution, so token order and the
+			// nameless/preload form do not matter.
+			if (movieName == "Lamp")
+				noClear = false;
 			if (movieName.empty()) {
 				debug("osmo hc mock: %s: playMovie with no movie and no preload in this run, ignored", sourceDesc);
 				continue;
@@ -852,7 +861,7 @@ bool mockRunScript(MCHcstak *stack, MCHccard *card, const Common::String &body, 
 				debug("osmo hc mock: %s: playMovie '%s' skipped (a movie already played in this handler)", sourceDesc, movieName.c_str());
 				continue;
 			}
-			if (stage && stage->playHCMovie(movieName, centreAtClick, clickPos)) {
+			if (stage && stage->playHCMovie(movieName, centreAtClick, clickPos, persistAfterFinish, noClear)) {
 				playedMovie = true;
 				preloadedMovie.clear();
 				continue; // execution continues; the overlay plays on the card

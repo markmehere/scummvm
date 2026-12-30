@@ -75,6 +75,10 @@ Window::Window(int id, bool scrollable, bool resizable, bool editable, Graphics:
 	_hcMovie = nullptr;
 	_hcMovieOrigin = Common::Point(0, 0);
 	_hcMovieLastFrame = 0;
+	_hcMoviePersist = false;
+	_hcMovieNoClear = false;
+	_hcMovieActiveRect = Common::Rect();
+	_hcPersistSurface = nullptr;
 	_nextMovie.frameI = -1;
 	_newMovieStarted = true;
 	_newMovieFirstDraw = true;
@@ -104,6 +108,7 @@ Window::~Window() {
 	delete _soundManager;
 	delete _currentMovie;
 	delete _hcMovie;
+	delete _hcPersistSurface;
 	for (uint i = 0; i < _frozenLingoStates.size(); i++)
 		delete _frozenLingoStates[i];
 	if (_puppetTransition)
@@ -274,8 +279,24 @@ bool Window::render(bool forceRedraw, Graphics::ManagedSurface *blitTo) {
 			_window->markAllDirty();
 			_window->setContentDirty(true);
 		}
-		if (_hcMovie)
+		if (_hcMovie) {
+			// White out the inside of the active rect (the pixels that
+			// change, see playHCMovie) before the frame draws over it --
+			// unless movienoclear was specified for this movie.
+			if (!_hcMovieNoClear && !_hcMovieActiveRect.isEmpty()) {
+				Common::Rect active = _hcMovieActiveRect;
+				active.translate(_hcMovieOrigin.x, _hcMovieOrigin.y);
+				active.clip(blitTo->getBounds());
+				if (!active.isEmpty())
+					blitTo->fillRect(active, _wm->_colorWhite);
+			}
 			compositeHCMovie(blitTo);
+		} else if (_hcPersistSurface) {
+			Common::Rect srcRect(0, 0, MIN((int)_hcPersistSurface->w, (int)blitTo->w), MIN((int)_hcPersistSurface->h, (int)blitTo->h));
+			blitTo->blitFrom(*_hcPersistSurface, srcRect, Common::Point(0, 0));
+			_window->markAllDirty();
+			_window->setContentDirty(true);
+		}
 		return true;
 	}
 
@@ -596,11 +617,16 @@ void Window::setHCCard(MCHcstak *stack, MCHccard *card) {
 		_nextMovie.movie.clear(); // showing a card supersedes a queued movie
 }
 
-bool Window::playHCMovie(const Common::String &name, bool centerAt, const Common::Point &atPos) {
+bool Window::playHCMovie(const Common::String &name, bool centerAt, const Common::Point &atPos, bool persistAfterFinish, bool noClear) {
 	if (_hcMovie) {
 		warning("osmo hc movie: '%s' not played: a movie is already playing", name.c_str());
 		return false;
 	}
+	// A persisted final frame from an earlier movie is replaced by this one.
+	delete _hcPersistSurface;
+	_hcPersistSurface = nullptr;
+	_hcMoviePersist = persistAfterFinish;
+	_hcMovieNoClear = noClear;
 	if (!_hcCard && !_hcStack) {
 		warning("osmo hc movie: '%s' not played: no HyperCard card is showing", name.c_str());
 		return false;
@@ -639,23 +665,43 @@ bool Window::playHCMovie(const Common::String &name, bool centerAt, const Common
 	_hcMovieLastFrame = 0;
 	Common::Rect rect = _hcMovie->_movieRect;
 	Common::Rect contentRect;
+	Common::Rect activeRect;
+	// Content bounds: union of sprite bboxes over the whole score (a
+	// full-stage backdrop sprite makes this the stage rect again).
+	// Active bounds: only sprites that differ from the same channel in
+	// the previous frame contribute (old and new bboxes), so a static
+	// backdrop is excluded even though it spans the whole stage.
+	auto extendRect = [](Common::Rect &r, const Common::Rect &b) {
+		if (r.isEmpty())
+			r = b;
+		else
+			r.extend(b);
+	};
+	for (uint fi = 0; fi < score->_scoreCache.size(); ++fi) {
+		Frame *frame = score->_scoreCache[fi];
+		for (uint si = 0; si < frame->_sprites.size(); ++si) {
+			Sprite *sprite = frame->_sprites[si];
+			if (!sprite || sprite->_castId.isNull() || sprite->_spriteType == kInactiveSprite)
+				continue;
+			Common::Rect bbox = sprite->getBbox(false);
+			extendRect(contentRect, bbox);
+			if (fi > 0) {
+				Frame *prevFrame = score->_scoreCache[fi - 1];
+				Sprite *prev = si < prevFrame->_sprites.size() ? prevFrame->_sprites[si] : nullptr;
+				bool prevValid = prev && !prev->_castId.isNull() && prev->_spriteType != kInactiveSprite;
+				if (!prevValid || !(*prev == *sprite)) {
+					extendRect(activeRect, bbox);
+					if (prevValid)
+						extendRect(activeRect, prev->getBbox(false));
+				}
+			}
+		}
+	}
+	_hcMovieActiveRect = activeRect;
 	if (centerAt) {
 		// Centre the visible picture on the click, not the stage rect:
 		// a full-stage movie whose sprite sits SW of centre would
-		// otherwise land SW of the cursor. Content bounds are the union
-		// of sprite bboxes over the whole score (a full-stage backdrop
-		// sprite makes this the stage rect again, as before).
-		for (auto &frame : score->_scoreCache) {
-			for (auto &sprite : frame->_sprites) {
-				if (!sprite || sprite->_castId.isNull() || sprite->_spriteType == kInactiveSprite)
-					continue;
-				Common::Rect bbox = sprite->getBbox(false);
-				if (contentRect.isEmpty())
-					contentRect = bbox;
-				else
-					contentRect.extend(bbox);
-			}
-		}
+		// otherwise land SW of the cursor.
 		if (contentRect.isEmpty())
 			contentRect = rect;
 		// Horizontally centred on the click; vertically the click sits
@@ -666,21 +712,27 @@ bool Window::playHCMovie(const Common::String &name, bool centerAt, const Common
 		_hcMovieOrigin = Common::Point(0, 0);
 	}
 	_hcDirty = true; // card redraws underneath on the next render
-	debug("osmo hc movie: playing '%s' at %d,%d (centred: %s, click %d,%d, movieRect %d,%d %dx%d, content %d,%d %dx%d)", name.c_str(),
-	      _hcMovieOrigin.x, _hcMovieOrigin.y, centerAt ? "yes" : "no", atPos.x, atPos.y,
+	debug("osmo hc movie: playing '%s' at %d,%d (centred: %s, persist: %s, noclear: %s, click %d,%d, movieRect %d,%d %dx%d, content %d,%d %dx%d, active %d,%d %dx%d)", name.c_str(),
+	      _hcMovieOrigin.x, _hcMovieOrigin.y, centerAt ? "yes" : "no", persistAfterFinish ? "yes" : "no", noClear ? "yes" : "no", atPos.x, atPos.y,
 	      rect.left, rect.top, rect.width(), rect.height(),
-	      contentRect.left, contentRect.top, contentRect.width(), contentRect.height());
+	      contentRect.left, contentRect.top, contentRect.width(), contentRect.height(),
+	      activeRect.left, activeRect.top, activeRect.width(), activeRect.height());
 	return true;
 }
 
-void Window::stopHCMovie() {
-	if (!_hcMovie)
-		return;
-	debug("osmo hc movie: stopping '%s'", _hcMovie->getMacName().c_str());
+void Window::stopHCMovie(bool keepPersistedFrame) {
+	if (_hcMovie)
+		debug("osmo hc movie: stopping '%s'", _hcMovie->getMacName().c_str());
 	delete _hcMovie;
 	_hcMovie = nullptr;
 	_hcMovieLastFrame = 0;
-	_hcDirty = true; // redraw the card without the overlay
+	_hcMoviePersist = false;
+	_hcMovieNoClear = false;
+	if (!keepPersistedFrame) {
+		delete _hcPersistSurface;
+		_hcPersistSurface = nullptr;
+	}
+	_hcDirty = true; // redraw the card (under any persisted frame)
 }
 
 // One step of the overlay score. Played once only: a stopped score, or
@@ -699,8 +751,21 @@ void Window::stepHCMovie() {
 	uint16 curFrame = score->getCurrentFrameNum();
 	bool wrapped = curFrame < _hcMovieLastFrame;
 	_hcMovieLastFrame = curFrame;
-	if (score->_playState == kPlayStopped || wrapped)
-		stopHCMovie();
+	if (score->_playState == kPlayStopped || wrapped) {
+		if (_hcMoviePersist) {
+			// Capture now: the window surface still holds the last
+			// rendered frame. This step may already have wrapped the
+			// score to frame 1, but that frame has not been drawn yet.
+			Graphics::ManagedSurface *surf = _window->getSurface();
+			if (surf) {
+				delete _hcPersistSurface;
+				_hcPersistSurface = new Graphics::ManagedSurface(surf->w, surf->h, surf->format);
+				_hcPersistSurface->blitFrom(*surf);
+				debug("osmo hc movie: final frame persisted (movienoupdate)");
+			}
+		}
+		stopHCMovie(_hcPersistSurface != nullptr);
+	}
 }
 
 
