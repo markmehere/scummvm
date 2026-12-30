@@ -48,6 +48,7 @@
 #include "hc/hc.h"
 #include "hc/osspec.h"
 #include "hc_bmap_dump.h"
+#include "hc_exec.h"
 #include "hc_import_bridge.h"
 #include "hc_stack_dump.h"
 #include "util.h"
@@ -495,9 +496,7 @@ Common::Error DirectorEngine::run() {
 
 	// Import the CO HyperCard stacks found while browsing, now that the
 	// initial movie (and the machinery it needs) is loaded.
-	MCInitialize();
-	MCS_init();
-	X_open(0, nullptr, nullptr);
+	hcEnsureHyperTalkInit();
 	// Collected by hc_dump_stack_json() while dumping (deduped background
 	// bitmaps). Nothing consumes it any more -- browsing uses
 	// _hcInterestingCards -- but the dump API takes the array.
@@ -516,47 +515,33 @@ Common::Error DirectorEngine::run() {
 			// Dumps run at startup on purpose: the BMP/JSON/aiff dump is
 			// our debugging reference for stack contents, even though
 			// nothing consumes it while browsing.
-			hc_dump_stack_bmaps(stack, hcStackPaths[i], i);
-			hc_dump_stack_json(stack, hcStackPaths[i], i, backgrounds);
+			// hc_dump_stack_bmaps(stack, hcStackPaths[i], i);
+			// hc_dump_stack_json(stack, hcStackPaths[i], i, backgrounds);
 			hc_populate_interesting(stack, hcStackPaths[i], i, _hcInterestingCards);
 		}
 	}
 
 	// PoC: run one tiny HyperTalk script through the imported executor.
-	// Expected MUSIC: "Blues Bass Piano Sax"
+	// Exercises repeat-with, single-line if and block if/else.
+	// Expected MUSIC: "Blues Tuba Piano Sax"
 	{
-		const char *scriptText = "global MUSIC, BASS, PIANO\n"
-			"put \"Bass\" into BASS\n"
-			"put \"Piano\" into PIANO\n"
+		const char *scriptText = "global MUSIC, BASS, PIANO, N\n"
+			"repeat with n = 1 to 3\n"
+			"  if n = 2 then put \"Tuba\" into BASS\n"
+			"end repeat\n"
+			"if 5 > 2 then\n"
+			"  put \"Piano\" into PIANO\n"
+			"else\n"
+			"  put \"Wrong\" into PIANO\n"
+			"end if\n"
 			"put \"Jazz\" && BASS && PIANO into MUSIC\n"
 			"put \"Blues\" into word 1 of MUSIC\n"
 			"put \" Sax\" after last word of MUSIC";
-		MCStringRef script = nullptr;
-		if (MCStringCreateWithCString(scriptText, script)) {
-			MCExecContext ctxt;
-			// doscript runs handlerless: MCScriptPoint takes the handler
-			// list from the context, and MCGlobal::parse dereferences it
-			// unguarded. Give it a standalone list (intentionally leaked:
-			// its globals are also in the MCglobals list, and this PoC
-			// runs once).
-			MCHandlerlist *handlerList = new MCHandlerlist();
-			ctxt.SetHandlerList(handlerList);
-			ctxt.doscript(ctxt, script, 1, 0);
-			debug("osmo hypertalk: stat=%d hasError=%d", (int)ctxt.GetExecStat(), (int)ctxt.HasError());
-			MCVariable *musicVar = MCVariable::lookupglobal_cstring("MUSIC");
-			if (musicVar) {
-				MCStringRef musicStr = nullptr;
-				if (ctxt.ConvertToString(musicVar->getvalueref(), musicStr) && musicStr)
-					debug("osmo hypertalk: MUSIC='%s'", MCStringGetCString(musicStr));
-				if (musicStr)
-					MCValueRelease(musicStr);
-			} else {
-				debug("osmo hypertalk: MUSIC global not found");
-			}
-			MCValueRelease(script);
-		} else {
-			debug("osmo hypertalk: MCStringCreateWithCString failed");
-		}
+		Common::String music;
+		if (hcRunHyperTalkScript(scriptText) && hcGetGlobalString("MUSIC", music))
+			debug("osmo hypertalk: MUSIC='%s'", music.c_str());
+		else
+			debug("osmo hypertalk: MUSIC unavailable");
 	}
 	debug("osmo hc cards: %u interesting card(s) collected for browsing", _hcInterestingCards.size());
 

@@ -800,7 +800,7 @@ bool mockRunScript(MCHcstak *stack, MCHccard *card, const Common::String &body, 
 			continue;
 		}
 
-		if (wordEquals(w1s, w1e, "playmovie")) {\
+		if (wordEquals(w1s, w1e, "playmovie")) {
 			const char *q = w1e;
 			Common::String movieName;
 			bool centreAtClick = false, preloadOnly = false, stopMovie = false, persistAfterFinish = false, noClear = false;
