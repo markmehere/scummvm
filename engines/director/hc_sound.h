@@ -30,6 +30,15 @@ void hc_stop_sound();
 // the mock parser's `the sound is "done"` test (see hc_mock_parser.cpp).
 bool hc_sound_is_playing();
 
+// Register the real (mixer-backed) play sink used by the OXT `play`
+// statement, with its sequential queue on kHCSoundChannel.
+void hcInstallRealPlaySink();
+
+// Advance the real play sink's queue: when the current sound has
+// finished, start the next queued request. Called once per engine
+// frame from DirectorEngine::run().
+void hc_play_pump();
+
 } // End of namespace Director
 
 #endif

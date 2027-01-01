@@ -3,14 +3,21 @@
 // HyperCard message dispatch: events.cpp hands mouse actions here when a
 // stack/card is showing, and card advances run onIdle once. Which
 // handler runs is decided here (button under the click first, then
-// card, then background, as HyperCard's message path); running it --
-// finding it in the script and mock-executing the body -- is
-// hc_mock_parser.cpp's job.
+// card, then background, as HyperCard's message path); running it is
+// the real OXT executor's job (hcRunHyperTalkHandler), with go /
+// visual / set-property statements bridged to the real action sink
+// below. (The mock parser in hc_mock_parser.cpp drove this dispatch
+// until the OXT cutover; it is no longer called from here.)
 
 #include "common/debug.h"
+#include "common/hashmap.h"
+#include "common/str.h"
+
+#include "director/director.h"
 #include "hc_actions.h"
-#include "hc_mock_parser.h"
+#include "hc_exec.h"
 #include "hc/hcnb.h"
+#include "hc/hcaction-sink.h"
 
 namespace Director {
 
@@ -41,62 +48,330 @@ MCHcbutton *buttonAt(MCHcbutton *buttons, const Common::Point &pos) {
 	return nullptr;
 }
 
+MCHccard *findCardById(MCHcstak *stack, uint32 id) {
+	if (!stack || !stack->hccards)
+		return nullptr;
+	MCHccard *first = stack->hccards;
+	MCHccard *card = first;
+	do {
+		if (card->id == id)
+			return card;
+		card = card->next();
+	} while (card && card != first);
+	return nullptr;
+}
+
+MCHccard *findCardByName(MCHcstak *stack, const Common::String &name) {
+	if (!stack || !stack->hccards)
+		return nullptr;
+	MCHccard *first = stack->hccards;
+	MCHccard *card = first;
+	do {
+		if (card->name && Common::String(card->name).equalsIgnoreCase(name))
+			return card;
+		card = card->next();
+	} while (card && card != first);
+	return nullptr;
+}
+
+// A Finder copy ("Copy of CO.Hard Disk") is the same stack, whichever
+// side carries the prefix; stack names as stored may carry a path
+// while scripts name stacks bare ("CO.1").
+bool stackNameMatches(const char *stackName, const Common::String &wanted) {
+	if (!stackName)
+		return false;
+	Common::String name(stackName);
+	const char *base = stackName;
+	for (const char *p = stackName; *p; ++p)
+		if (*p == '/' || *p == '\\' || *p == ':')
+			base = p + 1;
+	Common::String baseName(base);
+	if (name.equalsIgnoreCase(wanted) || baseName.equalsIgnoreCase(wanted))
+		return true;
+	if (baseName.size() > 8 && baseName.substr(0, 8).equalsIgnoreCase("Copy of "))
+		baseName = baseName.substr(8);
+	Common::String want(wanted);
+	if (want.size() > 8 && want.substr(0, 8).equalsIgnoreCase("Copy of "))
+		want = want.substr(8);
+	return baseName.equalsIgnoreCase(want);
+}
+
+MCHcstak *findStackByName(const Common::String &name) {
+	if (!g_director)
+		return nullptr;
+	for (uint i = 0; i < g_director->_hcStacks.size(); ++i)
+		if (stackNameMatches(g_director->_hcStacks[i]->name, name))
+			return g_director->_hcStacks[i];
+	for (uint i = 0; i < g_director->_hcStacks.size(); ++i)
+		if (stackNameMatches(g_director->_hcStacks[i]->name, Common::String("Copy of ") + name))
+			return g_director->_hcStacks[i];
+	warning("osmo hc go: no stack matches '%s'", name.c_str());
+	return nullptr;
+}
+
+// A goto target's onIdle may itself goto, and so on: cap the chain so a
+// card pair bouncing between each other cannot recurse forever.
+int gotoDepth = 0;
+const int kMaxGotoDepth = 8;
+
+// Dead cards: cards we must never land on. Purely a navigation list --
+// a "go to" naming one is skipped and execution continues with the
+// next statement, so the script's following goto (if any) still fires.
+// (Copied from hc_mock_parser.cpp at the OXT cutover.)
+// EDIT ME: add a card id per line as new dead cards are found.
+//
+// 21267 (CO.4): the wait card. CO.4/20894's background script is
+//   go to card id 21267
+//   wait 20
+//   visual dissolve
+//   go to card id 22264
+// i.e. 21267 is a momentary pass-through (full-screen bitmap, no
+// script, no buttons): in HyperCard the wait+dissolve carries straight
+// on to 22264, but halt-on-first-goto strands us on it forever.
+const uint32 kDeadCardIds[] = {
+	21267, 10349, 8284, 11622, 4093, 13699, 10463, 6891, 29337
+};
+
+bool isDeadCard(uint32 cardId) {
+	for (uint i = 0; i < sizeof(kDeadCardIds) / sizeof(kDeadCardIds[0]); ++i)
+		if (kDeadCardIds[i] == cardId)
+			return true;
+	return false;
+}
+
+// The nth (1-based) button in list order, or by id when byId.
+MCHcbutton *buttonByRef(MCHcbutton *buttons, const Common::String &ref, bool byId) {
+	if (!buttons || ref.empty())
+		return nullptr;
+	int wanted = atoi(ref.c_str());
+	MCHcbutton *first = buttons;
+	MCHcbutton *button = first;
+	int index = 0;
+	do {
+		++index;
+		if (byId ? (int)button->id == wanted : index == wanted)
+			return button;
+		button = button->next();
+	} while (button && button != first);
+	return nullptr;
+}
+
+// The real action sink: go/visual/set cursor, lockmessages, hilite,
+// resolved against the stack/card/object dispatch currently running.
+class HcRealActionSink : public HcActionSink {
+public:
+	MCHcstak *stack = nullptr;
+	MCHccard *card = nullptr;
+	MCHcbutton *meButton = nullptr;
+	bool meIsBackground = false;
+	bool navigated = false;
+	bool lockmessages = false;
+
+	bool goToCard(HcGoMode mode, const Common::String &stackName, int32_t cardId, const Common::String &cardName) override {
+		MCHcstak *targetStack = stackName.empty() ? stack : findStackByName(stackName);
+		if (!targetStack)
+			return false;
+		MCHccard *target = nullptr;
+		switch (mode) {
+		case kHcGoThisCard:
+			target = card;
+			break;
+		case kHcGoNextCard:
+			target = card ? (MCHccard *)card->next() : nullptr;
+			break;
+		case kHcGoPrevCard:
+			target = card ? (MCHccard *)card->prev() : nullptr;
+			break;
+		case kHcGoCardId:
+			target = findCardById(targetStack, (uint32)cardId);
+			break;
+		case kHcGoCardName:
+			target = findCardByName(targetStack, cardName);
+			break;
+		}
+		if (!target) {
+			warning("osmo hc go: no such card (stack '%s', id %d, name '%s')",
+			        targetStack->name ? targetStack->name : "(noname)", cardId, cardName.c_str());
+			return false;
+		}
+		if (isDeadCard(target->id)) {
+			debug("osmo hc go: card %u is a known dead card, skipping", target->id);
+			return true; // handled: execution continues with the next statement
+		}
+		if (!g_director)
+			return false;
+		if (g_director->_hcRightClickSuppressGoto) {
+			debug("osmo hc go: suppressed (right click) to card %u", target->id);
+			return true;
+		}
+		if (gotoDepth >= kMaxGotoDepth) {
+			warning("osmo hc go: goto chain too deep, onIdle skipped on card %u", target->id);
+			return true;
+		}
+		debug("osmo hc go: card id %u", target->id);
+		g_director->showHCCard(targetStack, target);
+		navigated = true;
+		++gotoDepth;
+		hc_on_idle(targetStack, target);
+		--gotoDepth;
+		return true;
+	}
+
+	void visualEffect(const Common::String &effect) override {
+		// Recorded only: Director transition rendering for HC visual
+		// effects is not wired up yet (the mock ignored these too).
+		debug("osmo hc visual: '%s' (not rendered yet)", effect.c_str());
+	}
+
+	void setCursor(const Common::String &cursor) override {
+		// Recorded only for now (the mock ignored cursor lines too).
+		debug("osmo hc set: cursor to %s (not applied yet)", cursor.c_str());
+	}
+
+	void setLockMessages(bool lock) override {
+		lockmessages = lock;
+		debug("osmo hc set: lockmessages to %s", lock ? "true" : "false");
+	}
+
+	bool lockMessages() const override {
+		return lockmessages;
+	}
+
+	bool setHilite(HcHiliteTargetKind kind, const Common::String &ref, bool value) override {
+		MCHcbutton *button = nullptr;
+		MCHcbkgd *bkgd = (stack && card) ? stack->getbkgd(card->bkgdid) : nullptr;
+		switch (kind) {
+		case kHcHiliteMe:
+			button = meButton;
+			break;
+		case kHcHiliteBgButtonNumber:
+			button = bkgd ? buttonByRef(bkgd->hcbuttons, ref, false) : nullptr;
+			break;
+		case kHcHiliteBgButtonId:
+			button = bkgd ? buttonByRef(bkgd->hcbuttons, ref, true) : nullptr;
+			break;
+		case kHcHiliteCardButtonNumber:
+			button = card ? buttonByRef(card->hcbuttons, ref, false) : nullptr;
+			break;
+		case kHcHiliteCardButtonId:
+			button = card ? buttonByRef(card->hcbuttons, ref, true) : nullptr;
+			break;
+		}
+		if (!button) {
+			debug("osmo hc set: hilite target kind %d ref '%s' unresolved", (int)kind, ref.c_str());
+			return false;
+		}
+		Common::String key = Common::String::format("%s|%u|%u",
+			stack && stack->name ? stack->name : "", card ? card->id : 0, button->id);
+		_hilite[key] = value;
+		debug("osmo hc set: hilite of button id %u to %s", button->id, value ? "true" : "false");
+		return true;
+	}
+
+	Common::HashMap<Common::String, bool> _hilite;
+};
+
+HcRealActionSink s_actionSink;
+
+// Run one object's handler through the OXT executor. Returns true
+// when the handler navigated (a goto fired), which stops the
+// dispatch: no outer handler runs against the new card.
+bool runOxtHandler(MCHcstak *stack, MCHccard *card, const char *script, const char *handler,
+                   const char *label, MCHcbutton *meButton, bool meIsBackground) {
+	if (!script || !*script)
+		return false;
+	s_actionSink.stack = stack;
+	s_actionSink.card = card;
+	s_actionSink.meButton = meButton;
+	s_actionSink.meIsBackground = meIsBackground;
+	s_actionSink.navigated = false;
+
+	bool found = false;
+	bool ok = hcRunHyperTalkHandler(script, handler, found);
+	if (!found)
+		return false;
+	debug("osmo hc: %s on %s (card %u)%s", label, handler, card ? card->id : 0, ok ? "" : " (error)");
+	return s_actionSink.navigated;
+}
+
+bool runOxtHandler(MCHcstak *stack, MCHccard *card, const char *script, const char *handler, const char *label) {
+	return runOxtHandler(stack, card, script, handler, label, nullptr, false);
+}
+
 } // End of anonymous namespace
+
+void hcInstallRealActionSink() {
+	hcSetActionSink(&s_actionSink);
+}
 
 void hc_on_mouse_down(MCHcstak *stack, MCHccard *card, const Common::Point &cardPos) {
 	if (!stack || !card)
 		return;
 	MCHcbkgd *bkgd = stack->getbkgd(card->bkgdid);
 	MCHcbutton *button = buttonAt(card->hcbuttons, cardPos);
-	if (!button && bkgd)
+	bool fromBackground = false;
+	if (!button && bkgd) {
 		button = buttonAt(bkgd->hcbuttons, cardPos);
+		fromBackground = button != nullptr;
+	}
 	if (button) {
 		const char *btnName = button->name ? button->name : "(noname)";
 		debug("osmo hc: mouseDown on button '%s' (id %u) at %d,%d", btnName, button->id, cardPos.x, cardPos.y);
-		hc_mock_run_handler(stack, card, button->script, "mousedown", "button", cardPos);
+		runOxtHandler(stack, card, button->script, "mouseDown", "button", button, fromBackground);
 		return;
 	}
 	debug("osmo hc: mouseDown on card %u at %d,%d", card->id, cardPos.x, cardPos.y);
-	if (hc_mock_run_handler(stack, card, card->script, "mousedown", "card", cardPos))
+	if (runOxtHandler(stack, card, card->script, "mouseDown", "card"))
 		return; // a goto fired: the background handler must not run against the new card
 	if (bkgd)
-		hc_mock_run_handler(stack, card, bkgd->script, "mousedown", "background", cardPos);
+		runOxtHandler(stack, card, bkgd->script, "mouseDown", "background");
 }
 
 void hc_on_mouse_up(MCHcstak *stack, MCHccard *card, const Common::Point &cardPos) {
 	if (!stack || !card)
 		return;
+	if (s_actionSink.lockmessages) {
+		debug("osmo hc: mouseUp suppressed (lockmessages)");
+		return;
+	}
 	MCHcbkgd *bkgd = stack->getbkgd(card->bkgdid);
 	MCHcbutton *button = buttonAt(card->hcbuttons, cardPos);
-	if (!button && bkgd)
+	bool fromBackground = false;
+	if (!button && bkgd) {
 		button = buttonAt(bkgd->hcbuttons, cardPos);
+		fromBackground = button != nullptr;
+	}
 	if (button) {
 		const char *btnName = button->name ? button->name : "(noname)";
 		debug("osmo hc: mouseUp on button '%s' (id %u) at %d,%d", btnName, button->id, cardPos.x, cardPos.y);
-		hc_mock_run_handler(stack, card, button->script, "mouseup", "button", cardPos);
+		runOxtHandler(stack, card, button->script, "mouseUp", "button", button, fromBackground);
 		return;
 	}
 	debug("osmo hc: mouseUp on card %u at %d,%d", card->id, cardPos.x, cardPos.y);
-	if (hc_mock_run_handler(stack, card, card->script, "mouseup", "card", cardPos))
+	if (runOxtHandler(stack, card, card->script, "mouseUp", "card"))
 		return; // a goto fired: the background handler must not run against the new card
 	if (bkgd)
-		hc_mock_run_handler(stack, card, bkgd->script, "mouseup", "background", cardPos);
+		runOxtHandler(stack, card, bkgd->script, "mouseUp", "background");
 }
 
 void hc_on_idle(MCHcstak *stack, MCHccard *card) {
 	if (!stack || !card)
 		return;
+	if (s_actionSink.lockmessages)
+		return;
 	// Card first, then background: both may carry an on idle handler
 	// (in real HyperCard the message passes card -> background -> stack
-	// until handled; the mock simply runs both). Called once after every
-	// card advance, so a card's idle music/sound starts when it shows.
+	// until handled). Called once after every card advance, so a
+	// card's idle music/sound starts when it shows. (Real HyperCard
+	// re-sends idle whenever nothing else is pending; per-frame idle
+	// is future work -- see the cutover notes.)
 	// A goto in the card handler halts: the background handler below
 	// belongs to the card we just left.
-	if (hc_mock_run_handler(stack, card, card->script, "idle", "card"))
+	if (runOxtHandler(stack, card, card->script, "idle", "card"))
 		return;
 	MCHcbkgd *bkgd = stack->getbkgd(card->bkgdid);
 	if (bkgd)
-		hc_mock_run_handler(stack, card, bkgd->script, "idle", "background");
+		runOxtHandler(stack, card, bkgd->script, "idle", "background");
 }
 
 } // End of namespace Director

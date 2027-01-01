@@ -35,6 +35,8 @@
 #include "property.h" // MCProperty stubs below (property.cpp needs the MCObject graph)
 #include "funcs.h" // MCFunction stubs below
 #include "express.h"
+#include "chunk.h" // MCChunk for MCFunction::parsetarget below
+#include "hcaction-sink.h" // MCProperty::set bridge below
 #include "handler.h"
 #include "parentscript.h"
 #include "scriptpt.h"
@@ -2069,10 +2071,56 @@ MCProperty::~MCProperty()
 
 Parse_stat MCProperty::parse(MCScriptPoint &sp, bool the)
 {
-	(void)sp;
-	(void)the;
-	debug("osmo hc stub: MCProperty::parse");
-	return PS_ERROR;
+	// PoC trimmed parse (reference: property.cpp, with its
+	// MCNewSyntax/global-property additions and property-info
+	// tables left out): an optional "effective", a property name
+	// from the factor table, then an optional "of <chunk>" target.
+	// Covers the properties Cosmic Osmo scripts set and read
+	// (cursor, lockmessages, hilite, icon, loc, ...).
+	Symbol_type type;
+	const LT *te;
+
+	initpoint(sp);
+	if (sp.skip_token(SP_FACTOR, TT_PROPERTY, P_EFFECTIVE) == PS_NORMAL)
+		effective = True;
+	if (sp.next(type) != PS_NORMAL)
+	{
+		MCperror->add(PE_PROPERTY_NOPROP, sp);
+		return PS_ERROR;
+	}
+	if (sp.lookup(SP_FACTOR, te) != PS_NORMAL)
+	{
+		// `the <variable>` reads the variable itself.
+		MCVarref *t_var = nullptr;
+		if (sp.findvar(sp.gettoken_nameref(), &t_var) == PS_NORMAL)
+		{
+			destvar = t_var;
+			which = P_CUSTOM_VAR;
+			return PS_NORMAL;
+		}
+		MCperror->add(PE_PROPERTY_NOTAPROP, sp);
+		return PS_ERROR;
+	}
+	if (te->type == TT_CLASS && te->which == CT_MARKED)
+		which = P_MARKED;
+	else if (te->type != TT_PROPERTY)
+	{
+		MCperror->add(PE_PROPERTY_NOTAPROP, sp);
+		return PS_ERROR;
+	}
+	else
+		which = (Properties)te->which;
+
+	if (the && sp.skip_token(SP_FACTOR, TT_OF) == PS_NORMAL)
+	{
+		target = new (nothrow) MCChunk(False);
+		if (target->parse(sp, False) != PS_NORMAL)
+		{
+			MCperror->add(PE_PROPERTY_NOTAPROP, sp);
+			return PS_ERROR;
+		}
+	}
+	return PS_NORMAL;
 }
 
 void MCProperty::eval_ctxt(MCExecContext& ctxt, MCExecValue& r_value)
@@ -2084,32 +2132,122 @@ void MCProperty::eval_ctxt(MCExecContext& ctxt, MCExecValue& r_value)
 
 void MCProperty::set(MCExecContext& ctxt, MCExecValue p_value)
 {
+	// PoC bridge (hc/hcaction.cpp sink): the properties Cosmic Osmo
+	// scripts set -- cursor, lockmessages, hilite. Everything else
+	// keeps the stub contract (log + throw, never fake success).
+	Director::HcActionSink *t_sink = Director::hcGetActionSink();
+	if (t_sink == nullptr || (which != P_CURSOR && which != P_LOCK_MESSAGES && which != P_HILITE))
+	{
+		debug("osmo hc stub: MCProperty::set property %d", (int)which);
+		MCExecTypeRelease(p_value);
+		ctxt.Throw();
+		return;
+	}
+	MCStringRef t_str = nullptr;
+	bool t_ok = ctxt.ConvertToString(p_value.valueref_value, t_str);
 	MCExecTypeRelease(p_value);
-	debug("osmo hc stub: MCProperty::set");
-	ctxt.Throw();
+	if (!t_ok)
+		return;
+	Common::String t_text;
+	if (t_str) {
+		const char *t_cstr = MCStringGetCString(t_str);
+		if (t_cstr)
+			t_text = t_cstr;
+		MCValueRelease(t_str);
+	}
+	switch (which)
+	{
+	case P_CURSOR:
+		t_sink->setCursor(t_text);
+		return;
+	case P_LOCK_MESSAGES:
+		t_sink->setLockMessages(t_text.equalsIgnoreCase("true") || t_text == "1");
+		return;
+	case P_HILITE: {
+		Director::HcHiliteTargetKind t_kind = Director::kHcHiliteMe;
+		Common::String t_ref;
+		MCChunk *t_chunk = target.Get();
+		MCCRef *t_obj = t_chunk != nullptr ? t_chunk->getobjectref() : nullptr;
+		if (t_obj != nullptr)
+		{
+			bool t_byId = t_obj->ptype == CT_ID;
+			bool t_bg = t_chunk->getbackgroundref() != nullptr || t_obj->ptype == CT_BACKGROUND;
+			t_kind = t_bg ? (t_byId ? Director::kHcHiliteBgButtonId : Director::kHcHiliteBgButtonNumber)
+			              : (t_byId ? Director::kHcHiliteCardButtonId : Director::kHcHiliteCardButtonNumber);
+			if (t_obj->startpos != nullptr)
+			{
+				double t_num = 0;
+				if (!ctxt.EvalExprAsDouble(t_obj->startpos, EE_PROPERTY_BADEXPRESSION, t_num))
+					return;
+				t_ref = Common::String::format("%d", (int)t_num);
+			}
+		}
+		if (!t_sink->setHilite(t_kind, t_ref, t_text.equalsIgnoreCase("true") || t_text == "1"))
+		{
+			debug("osmo hc set: hilite target not resolved");
+			ctxt.Throw();
+		}
+		return;
+	}
+	default:
+		return;
+	}
 }
 
 
 ////////////////////////////////////////////////////////////////////////////////
-// MCFunction: STUBS. funcs.cpp needs the object graph (field/card/
-// stack functions); scriptpt only needs parse to exist for linking.
-// Function-call evaluation arrives with handler dispatch.
+// MCFunction parse: real implementations transplanted from funcs.cpp
+// (which as a whole needs the object graph). Needed for every
+// function form, including `the sound` (MCSound) used by play scripts.
 Parse_stat MCFunction::parse(MCScriptPoint &sp, bool the)
 {
-	(void)sp;
-	(void)the;
-	debug("osmo hc stub: MCFunction::parse");
-	return PS_ERROR;
+	if (!the)
+	{
+		if (get0params(sp) != PS_NORMAL)
+		{
+			MCperror->add(PE_FUNCTION_BADFORM, sp);
+			return PS_ERROR;
+		}
+	}
+	else
+		initpoint(sp);
+	return PS_NORMAL;
 }
 
-Parse_stat MCFunction::parsetarget(MCScriptPoint &spt, bool the, bool needone, MCChunk *&chunk)
+Parse_stat MCFunction::parsetarget(MCScriptPoint &sp, bool the, bool needone, MCChunk *&object)
 {
-	(void)spt;
-	(void)the;
-	(void)needone;
-	(void)chunk;
-	debug("osmo hc stub: MCFunction::parsetarget");
-	return PS_ERROR;
+	initpoint(sp);
+	if (sp.skip_token(SP_FACTOR, TT_OF) == PS_NORMAL)
+	{
+		object = new (nothrow) MCChunk(False);
+		if (object->parse(sp, False) != PS_NORMAL)
+		{
+			MCperror->add(PE_FUNCTION_BADOBJECT, sp);
+			return PS_ERROR;
+		}
+	}
+	else if (needone || !the)
+	{
+		if (sp.skip_token(SP_FACTOR, TT_LPAREN) != PS_NORMAL)
+		{
+			MCperror->add(PE_FACTOR_NOLPAREN, sp);
+			return PS_ERROR;
+		}
+		if (!needone && sp.skip_token(SP_FACTOR, TT_RPAREN) == PS_NORMAL)
+			return PS_NORMAL;
+		object = new (nothrow) MCChunk(False);
+		if (object->parse(sp, False) != PS_NORMAL)
+		{
+			MCperror->add(PE_FUNCTION_BADOBJECT, sp);
+			return PS_ERROR;
+		}
+		if (sp.skip_token(SP_FACTOR, TT_RPAREN) != PS_NORMAL)
+		{
+			MCperror->add(PE_FACTOR_NORPAREN, sp);
+			return PS_ERROR;
+		}
+	}
+	return PS_NORMAL;
 }
 
 bool MCFunction::params_to_doubles(MCExecContext& ctxt, MCParameter *p_params, real64_t*& r_doubles, uindex_t& r_count)

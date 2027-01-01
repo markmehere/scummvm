@@ -70,6 +70,11 @@ MCStatement *MCN_new_statement(int16 which)
 		return new MCGet;
 	case S_GLOBAL:
 		return new MCGlobal;
+	// PoC: HyperCard go/visual (trimmed, hc/hcaction.cpp)
+	case S_GO:
+		return new MCGo;
+	case S_VISUAL:
+		return new MCVisualEffect;
 	case S_IF:
 		return new MCIf;
 	case S_INCLUDE:
@@ -85,6 +90,9 @@ MCStatement *MCN_new_statement(int16 which)
 		return new MCPass;
 	case S_PUT:
 		return new MCPut;
+	// PoC: HyperCard play (trimmed MCMM in hc/hcplay.cpp)
+	case S_PLAY:
+		return new MCPlay;
 	case S_QUIT:
 		return new MCQuit;
 	case S_REPEAT:

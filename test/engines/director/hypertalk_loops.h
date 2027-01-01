@@ -4,31 +4,16 @@
 #include "engines/director/hc_exec.h"
 
 /**
- * Test suite for running HyperTalk scripts through the imported
- * OXT executor (engines/director/hc_exec.cpp).
+ * Test suite for HyperTalk loop and conditional statements through
+ * the imported OXT executor (engines/director/hc_exec.cpp).
  *
- * Each test runs a script and asserts on the resulting global
- * variable. Globals persist for the process, so every script
- * assigns before it reads.
+ * Globals persist for the process, so every script assigns before
+ * it reads.
  */
-class HyperTalkTestSuite : public CxxTest::TestSuite {
+class HyperTalkLoopsTestSuite : public CxxTest::TestSuite {
 public:
 	static void setUpSuite() {
 		Director::hcEnsureHyperTalkInit();
-	}
-
-	void test_putAndChunks() {
-		const char *scriptText = "global MUSIC, BASS, PIANO\n"
-			"put \"Bass\" into BASS\n"
-			"put \"Piano\" into PIANO\n"
-			"put \"Jazz\" && BASS && PIANO into MUSIC\n"
-			"put \"Blues\" into word 1 of MUSIC\n"
-			"put \" Sax\" after last word of MUSIC";
-		TS_ASSERT(Director::hcRunHyperTalkScript(scriptText));
-
-		Common::String music;
-		TS_ASSERT(Director::hcGetGlobalString("MUSIC", music));
-		TS_ASSERT_EQUALS(music, Common::String("Blues Bass Piano Sax"));
 	}
 
 	void test_repeatWithAndIf() {
@@ -49,5 +34,21 @@ public:
 		Common::String music;
 		TS_ASSERT(Director::hcGetGlobalString("MUSIC", music));
 		TS_ASSERT_EQUALS(music, Common::String("Blues Tuba Piano Sax"));
+	}
+
+	void test_repeatUntil() {
+		const char *scriptText = "global MUSIC, N, TOTAL\n"
+			"put 0 into N\n"
+			"put 0 into TOTAL\n"
+			"repeat until N >= 3\n"
+			"  put N + 1 into N\n"
+			"  put TOTAL + N into TOTAL\n"
+			"end repeat\n"
+			"put \"N=\" & N & \",TOTAL=\" & TOTAL into MUSIC";
+		TS_ASSERT(Director::hcRunHyperTalkScript(scriptText));
+
+		Common::String music;
+		TS_ASSERT(Director::hcGetGlobalString("MUSIC", music));
+		TS_ASSERT_EQUALS(music, Common::String("N=3,TOTAL=6"));
 	}
 };

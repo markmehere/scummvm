@@ -1279,13 +1279,8 @@ void MCMultimediaEvalRecordLoudness(MCExecContext& ctxt, integer_t& r_loudness)
 	ctxt.Throw();
 }
 
-void MCMultimediaEvalSound(MCExecContext& ctxt, MCStringRef& r_sound)
-{
-	debug("osmo hc stub: MCMultimediaEvalSound");
-	(void)ctxt;
-	(void)r_sound;
-	ctxt.Throw();
-}
+// MCMultimediaEvalSound is implemented in hc/hcplay.cpp (backs
+// HyperTalk's `the sound` via the registered play sink).
 
 void MCNetworkEvalCachedUrls(MCExecContext& ctxt, MCStringRef& r_string)
 {

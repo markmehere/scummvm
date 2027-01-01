@@ -94,6 +94,12 @@ public:
 
 	Chunk_term getlastchunktype(void);
 
+	// PoC: component access for the HC action bridge (hc/hcaction.cpp)
+	MCCRef *getobjectref(void) const { return object; }
+	MCCRef *getbackgroundref(void) const { return background; }
+	MCCRef *getcardref(void) const { return card; }
+	MCCRef *getstackref(void) const { return stack; }
+
     bool evalobjectchunk(MCExecContext& ctxt, bool p_whole_chunk, bool p_force, MCObjectChunkPtr& r_chunk);
     bool evalvarchunk(MCExecContext& ctxt, bool whole_chunk, bool force, MCVariableChunkPtr& r_chunk);
     bool evalurlchunk(MCExecContext& ctxt, bool p_whole_chunk, bool p_force, int p_preposition, MCUrlChunkPtr& r_chunk);

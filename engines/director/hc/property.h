@@ -50,7 +50,11 @@ public:
     virtual void eval_ctxt(MCExecContext& ctxt, MCExecValue& r_value);
     virtual void set(MCExecContext& ctxt, MCExecValue p_value);
     MCObject *getobj(MCExecContext &ctxt);
-    
+
+    // PoC: read back by the MCEngineExecSet bridge (hc/hcaction.cpp)
+    Properties getwhich(void) const { return which; }
+    MCChunk *gettargetchunk(void) { return target.Get(); }
+
     const MCPropertyTable *getmodepropertytable(void) const { return &kModePropertyTable; }
 
 private:

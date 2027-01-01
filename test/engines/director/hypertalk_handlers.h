@@ -1,0 +1,65 @@
+#include <cxxtest/TestSuite.h>
+
+#include "common/str.h"
+#include "engines/director/hc_exec.h"
+
+/**
+ * Test suite for HyperCard handler invocation through the imported
+ * OXT executor: parsing `on <message>` handlers from a script and
+ * running one by name, with real handler locals and globals.
+ */
+class HyperTalkHandlersTestSuite : public CxxTest::TestSuite {
+public:
+	static void setUpSuite() {
+		Director::hcEnsureHyperTalkInit();
+	}
+
+	void test_dispatchMouseDown() {
+		const char *scriptText = "on mouseDown\n"
+			"  global MUSIC\n"
+			"  put \"down\" into MUSIC\n"
+			"  exit mouseDown\n"
+			"  put \"bad\" into MUSIC\n"
+			"end mouseDown";
+		bool found = false;
+		TS_ASSERT(Director::hcRunHyperTalkHandler(scriptText, "mouseDown", found));
+		TS_ASSERT(found);
+
+		Common::String music;
+		TS_ASSERT(Director::hcGetGlobalString("MUSIC", music));
+		TS_ASSERT_EQUALS(music, Common::String("down"));
+	}
+
+	void test_handlerNotFound() {
+		const char *scriptText = "on mouseUp\n"
+			"  global MUSIC\n"
+			"  put \"up\" into MUSIC\n"
+			"end mouseUp";
+		bool found = true;
+		TS_ASSERT(!Director::hcRunHyperTalkHandler(scriptText, "mouseDown", found));
+		TS_ASSERT(!found);
+	}
+
+	void test_handlerLocalsAndSharedGlobals() {
+		const char *scriptA = "on mouseDown\n"
+			"  global MUSIC\n"
+			"  put \"secret\" into LOCALONLY\n"
+			"  put LOCALONLY into MUSIC\n"
+			"end mouseDown";
+		bool found = false;
+		TS_ASSERT(Director::hcRunHyperTalkHandler(scriptA, "mouseDown", found));
+
+		// A separately parsed script's handler sees the global, but
+		// not the first handler's local: here LOCALONLY is a fresh
+		// uninitialized local, which evaluates to its own name.
+		const char *scriptB = "on mouseUp\n"
+			"  global MUSIC\n"
+			"  put MUSIC & \"|\" & LOCALONLY into MUSIC\n"
+			"end mouseUp";
+		TS_ASSERT(Director::hcRunHyperTalkHandler(scriptB, "mouseUp", found));
+
+		Common::String music;
+		TS_ASSERT(Director::hcGetGlobalString("MUSIC", music));
+		TS_ASSERT_EQUALS(music, Common::String("secret|LOCALONLY"));
+	}
+};

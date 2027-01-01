@@ -265,6 +265,8 @@ MODULE_OBJS = \
 	hc/param.o \
 	hc/scriptpt.o \
 	hc/keywords.o \
+	hc/hcplay.o \
+	hc/hcaction.o \
 	hc/hndlrlst.o \
 	hc/parentscript.o \
 	hc/operator.o \

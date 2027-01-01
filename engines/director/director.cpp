@@ -47,9 +47,11 @@
 
 #include "hc/hc.h"
 #include "hc/osspec.h"
+#include "hc_actions.h"
 #include "hc_bmap_dump.h"
 #include "hc_exec.h"
 #include "hc_import_bridge.h"
+#include "hc_sound.h"
 #include "hc_stack_dump.h"
 #include "util.h"
 #include "hc/globals-core.h"
@@ -497,6 +499,8 @@ Common::Error DirectorEngine::run() {
 	// Import the CO HyperCard stacks found while browsing, now that the
 	// initial movie (and the machinery it needs) is loaded.
 	hcEnsureHyperTalkInit();
+	hcInstallRealPlaySink();
+	hcInstallRealActionSink();
 	// Collected by hc_dump_stack_json() while dumping (deduped background
 	// bitmaps). Nothing consumes it any more -- browsing uses
 	// _hcInterestingCards -- but the dump API takes the array.
@@ -602,6 +606,7 @@ Common::Error DirectorEngine::run() {
 			}
 		}
 
+		hc_play_pump();
 		g_director->delayMillis(10);
 #ifdef USE_IMGUI
 		// For performance reasons, disable the renderer callback if the ImGui debug flag isn't set
