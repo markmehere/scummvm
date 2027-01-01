@@ -162,8 +162,10 @@ void MCExecContext::LegacyThrow(Exec_errors p_error, uint32_t p_hint)
 	m_stat = ES_ERROR;
 }
 
-// The one EvalExprAs* MCVariable::resolve() calls. Real body, following
-// exec.cpp's EvalExprAs: evaluate, refuse empty, convert, else throw.
+// Following upstream exec.cpp's EvalExprAs: evaluate, convert,
+// else throw. Empty/None is a valid value (the empty string) --
+// operators like `is` legitimately compare against it (`x is
+// empty`, `unsetGlobal is true`); refusing it here breaks them.
 bool MCExecContext::EvalExprAsValueRef(MCExpression *p_expr, Exec_errors p_error, MCValueRef& r_value)
 {
 	MCAssert(p_expr != nil);
@@ -171,12 +173,16 @@ bool MCExecContext::EvalExprAsValueRef(MCExpression *p_expr, Exec_errors p_error
 	MCExecValue t_value;
 	p_expr->eval_ctxt(*this, t_value);
 
-	if (t_value.type == kMCExecValueTypeNone
-	        || (MCExecTypeIsValueRef(t_value.type) && MCValueIsEmpty(t_value.valueref_value)))
+	if (t_value.type == kMCExecValueTypeNone)
 	{
-		LegacyThrow(p_error);
 		MCExecTypeRelease(t_value);
-		return false;
+		if (HasError())
+		{
+			LegacyThrow(p_error);
+			return false;
+		}
+		r_value = MCValueRetain(kMCEmptyString);
+		return true;
 	}
 
 	if (!HasError())

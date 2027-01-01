@@ -4,6 +4,7 @@
 #include "common/str.h"
 #include "engines/director/hc_exec.h"
 #include "engines/director/hc/hcaction-sink.h"
+#include "engines/director/hc/hcplay-sink.h"
 
 /**
  * Test suite for the HyperTalk action statements (go, visual,
@@ -34,12 +35,17 @@ class HyperTalkActionsTestSuite : public CxxTest::TestSuite {
 		FakeActionSink() : lockmessages(false) {}
 
 		void reset() {
+			idleScript = nullptr;
+			goReturn = true;
 			gos.clear();
 			visuals.clear();
 			hilites.clear();
 			cursor.clear();
 			lockmessages = false;
 		}
+
+		const char *idleScript = nullptr;
+		bool goReturn = true;
 
 		bool goToCard(Director::HcGoMode mode, const Common::String &stackName, int32_t cardId, const Common::String &cardName) override {
 			GoCall call;
@@ -48,7 +54,15 @@ class HyperTalkActionsTestSuite : public CxxTest::TestSuite {
 			call.cardId = cardId;
 			call.cardName = cardName;
 			gos.push_back(call);
-			return true;
+			// Simulate the real sink: go shows a card and runs its idle.
+			if (idleScript && mode == Director::kHcGoThisCard) {
+				bool found = false;
+				bool saved = goReturn;
+				goReturn = false; // the idle handler's own go fails
+				Director::hcRunHyperTalkHandler(idleScript, "idle", found);
+				goReturn = saved;
+			}
+			return goReturn;
 		}
 
 		void visualEffect(const Common::String &effect) override {
@@ -77,7 +91,14 @@ class HyperTalkActionsTestSuite : public CxxTest::TestSuite {
 		}
 	};
 
+	struct FakePlaySink : Director::HcPlaySink {
+		bool enqueue(const Director::HcPlayRequest &) override { return true; }
+		void stop() override {}
+		Common::String currentSound() const override { return "done"; }
+	};
+
 	FakeActionSink _sink;
+	FakePlaySink _playSink;
 
 public:
 	static void setUpSuite() {
@@ -87,6 +108,78 @@ public:
 	void setUp() override {
 		_sink.reset();
 		Director::hcSetActionSink(&_sink);
+		Director::hcSetPlaySink(&_playSink);
+	}
+
+	void test_nestedIdleErrorDoesNotPoisonOuter() {
+		// Real sink runs onIdle after a go; an error there must not
+		// abort the outer handler's next statement.
+		_sink.idleScript = "on idle\n"
+			"  go to card id 999999\n"
+			"end idle";
+		const char *scriptText = "on mouseUp\n"
+			"  global COversion, OUT\n"
+			"  go to this card\n"
+			"  if COversion is \"11\" then put \"eleven\" into OUT\n"
+			"  else put \"other\" into OUT\n"
+			"end mouseUp";
+		bool found = false;
+		TS_ASSERT(Director::hcRunHyperTalkHandler(scriptText, "mouseUp", found));
+		TS_ASSERT(found);
+
+		Common::String out;
+		TS_ASSERT(Director::hcGetGlobalString("OUT", out));
+		TS_ASSERT_EQUALS(out, Common::String("other"));
+	}
+
+	void test_preIfLinesThenUnsetGlobalIf() {
+		const char *scriptText = "on mouseUp\n"
+			"  global moviePath, COversion, OUT\n"
+			"  put moviePath & \"HowDo?\" into movie\n"
+			"  play stop\n"
+			"  set the cursor to none\n"
+			"  visual dissolve very fast\n"
+			"  go to this card\n"
+			"  if COversion is \"11\" then put \"eleven\" into OUT\n"
+			"  else put \"other\" into OUT\n"
+			"end mouseUp";
+		bool found = false;
+		TS_ASSERT(Director::hcRunHyperTalkHandler(scriptText, "mouseUp", found));
+		TS_ASSERT(found);
+
+		Common::String out;
+		TS_ASSERT(Director::hcGetGlobalString("OUT", out));
+		TS_ASSERT_EQUALS(out, Common::String("other"));
+	}
+
+	void test_carrotsMouseUp() {
+		// The reported in-game failure: handler prints, never goes.
+		const char *scriptText = "on mouseUp\n"
+			"  play stop\n"
+			"  set cursor to none\n"
+			"  global carrotFall\n"
+			"  lock screen\n"
+			"  go to card id 13468 of stack \"CO.8\"\n"
+			"  if carrotFall is true then\n"
+			"    set loc of bg button id 4 to 80,100\n"
+			"    hide bg button id 5\n"
+			"    show card picture\n"
+			"    show background button paint\n"
+			"  end if\n"
+			"  unlock screen with dissolve\n"
+			"  wait while the mouseclick\n"
+			"  set cursor to hand\n"
+			"end mouseUp";
+		bool found = false;
+		// Execution currently stops at the stubbed `wait` near the end
+		// (after the go), so only the navigation is asserted here.
+		Director::hcRunHyperTalkHandler(scriptText, "mouseUp", found);
+		TS_ASSERT(found);
+		TS_ASSERT_EQUALS(_sink.gos.size(), 1u);
+		if (_sink.gos.size() != 1)
+			return;
+		TS_ASSERT_EQUALS(_sink.gos[0].cardId, 13468);
+		TS_ASSERT_EQUALS(_sink.gos[0].stackName, Common::String("CO.8"));
 	}
 
 	void test_goCardId() {

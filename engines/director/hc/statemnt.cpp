@@ -38,6 +38,8 @@ along with LiveCode.  If not see <http://www.gnu.org/licenses/>.  */
 
 #include "redraw.h"
 
+#include "common/debug.h" // PoC: ScummVM debug() only
+
 ////////////////////////////////////////////////////////////////////////////////
 
 MCStatement::MCStatement()
@@ -52,12 +54,23 @@ MCStatement::~MCStatement()
 Parse_stat MCStatement::parse(MCScriptPoint &sp)
 {
 	initpoint(sp);
+	// PoC: consume the rest of the line. The upstream body returns
+	// immediately because in a full build every verb has a factory
+	// case; here the plain fallback must not desync the parser
+	// (one unimplemented verb otherwise fails the whole handler).
+	Symbol_type type;
+	while (sp.next(type) == PS_NORMAL)
+		;
 	return PS_NORMAL;
 }
 
 void MCStatement::exec_ctxt(MCExecContext&)
 {
-	fprintf(stderr, "ERROR: exec method for statement not implemented properly\n");
+	// PoC: plain MCStatement is only the factory fallback for verbs
+	// whose trimmed implementations are not imported yet (lock,
+	// unlock, hide, show, ...). Step over them (logged) instead of
+	// aborting the handler, until each is implemented properly.
+	debug("osmo hc: stepping over unimplemented statement at line %u:%u", line, pos);
 }
 
 uint32 MCStatement::linecount()

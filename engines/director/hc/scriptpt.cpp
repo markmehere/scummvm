@@ -1878,6 +1878,30 @@ Parse_stat MCScriptPoint::parseexp(bool single, bool items,
 					doingthe = needfact = False;
 					break;
 				case TT_FUNCTION:
+					// PoC HC compat: a bare function name not followed
+					// by '(' and not after "the" is a HyperCard
+					// variable (implicit local), e.g. `put movie into
+					// x` -- HyperCard has no `movie` function for it
+					// to be a call to. Mirrors the findvar fallback
+					// below for failed function parses.
+					if (!doingthe)
+					{
+						MCScriptPoint t_backup = *this;
+						Symbol_type t_next_type;
+						bool t_bare = next(t_next_type) != PS_NORMAL || !token_is_cstring("(");
+						*this = t_backup;
+						if (t_bare)
+						{
+							MCVarref *t_var = nullptr;
+							if (findnewvar(gettoken_nameref(), kMCEmptyName, &t_var) == PS_NORMAL)
+							{
+								t_var->parsearray(*this);
+								insertfactor(t_var, curfact, top);
+								doingthe = needfact = False;
+								break;
+							}
+						}
+					}
 					newfact = MCN_new_function(te->which);
                     // SN-2014-11-25: [[ Bug 14088 ]] MCN_new_function returns NULL in case the function doesn't exist
                     if (newfact == NULL)

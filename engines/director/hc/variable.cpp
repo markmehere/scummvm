@@ -42,6 +42,9 @@ along with LiveCode.  If not see <http://www.gnu.org/licenses/>.  */
 #include "exec-core.h"
 
 #include "common/debug.h"
+#include "common/hash-str.h" // PoC: Hash<Common::String> for the throttle below
+#include "common/hashmap.h"
+#include "common/textconsole.h" // PoC: warning() below
 
 ////////////////////////////////////////////////////////////////////////////////
 
@@ -486,6 +489,28 @@ bool MCVariable::eval(MCExecContext& ctxt, MCSpan<MCNameRef> p_path, MCValueRef&
 
 bool MCVariable::eval_ctxt(MCExecContext& ctxt, MCExecValue& r_value)
 {
+    // PoC HyperCard semantics: reading a never-assigned variable
+    // (declared global with no value yet, or an uninitialised
+    // implicit local) yields empty, as HyperCard does -- not an
+    // error, and not LiveCode's UQL own-name value. Warn once per
+    // variable name so missing initialisation stays visible.
+    if (value . type == kMCExecValueTypeNone || is_uql)
+    {
+        static Common::HashMap<Common::String, bool> s_warnedUnset;
+        Common::String t_name = "(unnamed)";
+        MCAutoStringRefAsCString t_name_str;
+        /* UNCHECKED */ t_name_str.Lock(MCNameGetString(getname()));
+        if (*t_name_str)
+            t_name = *t_name_str;
+        if (!s_warnedUnset.contains(t_name))
+        {
+            s_warnedUnset[t_name] = true;
+            warning("osmo hc: read of unset variable '%s', treating as empty", t_name.c_str());
+        }
+        r_value . stringref_value = (MCStringRef)MCValueRetain(kMCEmptyString);
+        r_value . type = kMCExecValueTypeStringRef;
+        return true;
+    }
     MCExecTypeCopy(value, r_value);
     return true;
 }

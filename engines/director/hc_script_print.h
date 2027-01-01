@@ -1,0 +1,22 @@
+/* ScummVM - Graphic Adventure Engine (see COPYRIGHT file in the root of this source tree) */
+
+#ifndef DIRECTOR_HC_SCRIPT_PRINT_H
+#define DIRECTOR_HC_SCRIPT_PRINT_H
+
+#include "common/str.h"
+
+namespace Director {
+
+// Re-indent a whole HyperTalk script, two spaces per nesting level.
+// Line order (and blank lines) are preserved, so line numbers in
+// parser errors still line up with the result.
+Common::String hc_indent_script(const char *script);
+
+// Print a whole HyperTalk script to the debug console, re-indented
+// two spaces per nesting level, under a label. Shared by the mock
+// parser and the OXT dispatch so both read the same way.
+void hc_debug_print_script(const char *label, const char *script);
+
+} // End of namespace Director
+
+#endif

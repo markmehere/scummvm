@@ -635,6 +635,22 @@ Parse_stat MCChunk::parse(MCScriptPoint &sp, bool doingthe)
 					}
 					else
 					{
+						// PoC HC compat: a bare function name used as a
+						// put destination (`put x into movie`) is an
+						// implicit HyperCard variable, not a call --
+						// HyperCard has no `movie` function for it to be.
+						if (need_target && desttype == DT_ISDEST)
+						{
+							MCVarref *t_var = nullptr;
+							if (sp.findnewvar(sp.gettoken_nameref(), kMCEmptyName, &t_var) == PS_NORMAL)
+							{
+								// As in the ST_ID variable path above.
+								destvar = t_var;
+								destvar->parsearray(sp);
+								desttype = DT_VARIABLE;
+								return PS_NORMAL;
+							}
+						}
 						sp.backup();
 						if (need_target)
 							return PS_ERROR;
