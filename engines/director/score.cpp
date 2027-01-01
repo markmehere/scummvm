@@ -859,7 +859,14 @@ void Score::update() {
 void Score::renderFrame(uint16 frameId, RenderMode mode, bool sound1Changed, bool sound2Changed) {
 	// An embedded movie only refreshes its own channels for the host to
 	// composite via getSubChannels(); it must never touch the shared window.
+	// A cast-member movie's sound reaches the host via its sub-channels
+	// (pulled by the host score's playSoundChannel), but a HyperCard
+	// playMovie overlay has no host score: it must start its own score
+	// sounds here, unless movienosound was given. Without this the
+	// overlay is silent even though standalone playback is not.
 	if (_movie->_isEmbedded) {
+		if (_movie->_isHCOverlay && !_movie->_hcNoSound)
+			playSoundChannel(false, sound1Changed, sound2Changed);
 		updateSprites(mode);
 		return;
 	}

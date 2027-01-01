@@ -221,6 +221,12 @@ public:
 	// or recolour it.
 	bool _isEmbedded = false;
 
+	// A HyperCard playMovie overlay: embedded like a cast-member movie,
+	// but with no host score to pull its sub-channel sound, so its own
+	// Score starts score sounds in renderFrame() (unless _hcNoSound).
+	bool _isHCOverlay = false;
+	bool _hcNoSound = false; // playMovie movienosound
+
 	// For an embedded movie, the movie that hosts it. Its scripts share the
 	// host's handler scope, so getHandler() falls back to the parent.
 	Movie *_parentMovie = nullptr;

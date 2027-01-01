@@ -8,8 +8,9 @@
 namespace Director {
 
 // Re-indent a whole HyperTalk script, two spaces per nesting level.
-// Line order (and blank lines) are preserved, so line numbers in
-// parser errors still line up with the result.
+// Line order (and blank lines) are preserved, except that lines
+// continued with a trailing '\\' are joined into one logical line
+// first, so line numbers may differ after a continuation.
 Common::String hc_indent_script(const char *script);
 
 // Print a whole HyperTalk script to the debug console, re-indented

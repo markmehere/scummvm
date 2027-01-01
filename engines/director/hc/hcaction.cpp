@@ -311,6 +311,138 @@ void MCVisualEffect::exec_ctxt(MCExecContext &ctxt) {
 }
 
 ////////////////////////////////////////////////////////////////////////////////
+// MCLock / MCUnlock (trimmed: screen and messages only; the other
+// lock targets were no-ops before and stay no-ops, logged)
+
+namespace {
+
+Lock_constants hcLockTarget(const Common::String &word) {
+	if (word.equalsIgnoreCase("screen"))
+		return LC_SCREEN;
+	if (word.equalsIgnoreCase("messages"))
+		return LC_MSGS;
+	if (word.equalsIgnoreCase("moves"))
+		return LC_MOVES;
+	if (word.equalsIgnoreCase("recent"))
+		return LC_RECENT;
+	if (word.equalsIgnoreCase("cursor"))
+		return LC_CURSOR;
+	if (word.equalsIgnoreCase("menus"))
+		return LC_MENUS;
+	if (word.equalsIgnoreCase("clipboard"))
+		return LC_CLIPBOARD;
+	if (word.equalsIgnoreCase("colormap"))
+		return LC_COLORMAP;
+	if (word.equalsIgnoreCase("error") || word.equalsIgnoreCase("dialog") || word.equalsIgnoreCase("dialogs"))
+		return LC_ERRORS;
+	return LC_UNDEFINED;
+}
+
+void hcConsumeRestOfLine(MCScriptPoint &sp) {
+	Symbol_type type;
+	while (sp.next(type) == PS_NORMAL) {
+	}
+}
+
+} // namespace
+
+MCLock::~MCLock() {
+	delete rect;
+}
+
+Parse_stat MCLock::parse(MCScriptPoint &sp) {
+	initpoint(sp);
+	Symbol_type type;
+	if (sp.next(type) != PS_NORMAL)
+		return PS_ERROR;
+	which = hcLockTarget(hcTokenText(sp));
+	// `lock screen for visual effect in <rect>` is a LiveCode-ism, not
+	// in the 1990s stacks; if it appears, plain-lock the screen.
+	if (which == LC_SCREEN && sp.next(type) == PS_NORMAL && sp.token_is_cstring("for"))
+		which = LC_SCREEN_FOR_EFFECT;
+	hcConsumeRestOfLine(sp);
+	return PS_NORMAL;
+}
+
+void MCLock::exec_ctxt(MCExecContext &ctxt) {
+	Director::HcActionSink *t_sink = Director::hcGetActionSink();
+	if (t_sink == nullptr) {
+		debug("osmo hc lock: no action sink installed");
+		ctxt.Throw();
+		return;
+	}
+	switch (which) {
+	case LC_SCREEN_FOR_EFFECT:
+		debug("osmo hc lock: lock screen for visual effect treated as plain lock");
+		// fall through
+	case LC_SCREEN:
+		t_sink->lockScreen();
+		break;
+	case LC_MSGS:
+		t_sink->setLockMessages(true);
+		break;
+	default:
+		debug("osmo hc lock: lock target %d not supported, ignored", (int)which);
+		break;
+	}
+}
+
+MCUnlock::~MCUnlock() {
+	delete effect;
+}
+
+Parse_stat MCUnlock::parse(MCScriptPoint &sp) {
+	initpoint(sp);
+	Symbol_type type;
+	if (sp.next(type) != PS_NORMAL)
+		return PS_ERROR;
+	which = hcLockTarget(hcTokenText(sp));
+	if (which == LC_SCREEN && sp.next(type) == PS_NORMAL && sp.token_is_cstring("with")) {
+		// The trimmed MCVisualEffect parse consumes the effect phrase
+		// to end of line and keeps it as one literal string.
+		effect = new (nothrow) MCVisualEffect;
+		if (effect == nullptr || effect->parse(sp) != PS_NORMAL)
+			return PS_ERROR;
+	}
+	hcConsumeRestOfLine(sp);
+	return PS_NORMAL;
+}
+
+void MCUnlock::exec_ctxt(MCExecContext &ctxt) {
+	Director::HcActionSink *t_sink = Director::hcGetActionSink();
+	if (t_sink == nullptr) {
+		debug("osmo hc lock: no action sink installed");
+		ctxt.Throw();
+		return;
+	}
+	switch (which) {
+	case LC_SCREEN:
+		// Reference order: run the effect first (it queues there;
+		// here it dispatches to the visual sink, still log-only),
+		// then unlock so the accumulated card presents. A bad effect
+		// aborts the unlock, as in the reference.
+		if (effect != nullptr) {
+			effect->exec_ctxt(ctxt);
+			if (ctxt.GetExecStat() != ES_NORMAL) {
+				debug("osmo hc lock: unlock screen with bad effect");
+				return;
+			}
+		}
+		t_sink->unlockScreen();
+		break;
+	case LC_MSGS:
+		t_sink->setLockMessages(false);
+		break;
+	case LC_SCREEN_FOR_EFFECT:
+		debug("osmo hc lock: unlock screen for visual effect not supported, ignored");
+		break;
+	default:
+		debug("osmo hc lock: unlock target %d not supported, ignored", (int)which);
+		break;
+	}
+}
+
+////////////////////////////////////////////////////////////////////////////////
 // MCPlayMovie (trimmed)
 
 namespace {

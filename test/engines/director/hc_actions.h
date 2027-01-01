@@ -9,12 +9,12 @@
 #include "engines/director/hc/mcerror.h"
 
 /**
- * Test suite for the HyperTalk action statements (go, visual,
+ * Test suite for the HC action statements (go, visual,
  * set cursor/lockmessages/hilite) through the imported OXT
  * executor. A recording fake sink captures calls at the Director
  * boundary; the real sink is in hc_actions.cpp.
  */
-class HyperTalkActionsTestSuite : public CxxTest::TestSuite {
+class HCActionsTestSuite : public CxxTest::TestSuite {
 	struct FakeActionSink : Director::HcActionSink {
 		struct GoCall {
 			Director::HcGoMode mode;
@@ -34,8 +34,9 @@ class HyperTalkActionsTestSuite : public CxxTest::TestSuite {
 		Common::Array<HiliteCall> hilites;
 		Common::String cursor;
 		bool lockmessages;
+		bool lockscreen;
 
-		FakeActionSink() : lockmessages(false) {}
+		FakeActionSink() : lockmessages(false), lockscreen(false) {}
 
 		void reset() {
 			idleScript = nullptr;
@@ -46,6 +47,7 @@ class HyperTalkActionsTestSuite : public CxxTest::TestSuite {
 			hilites.clear();
 			cursor.clear();
 			lockmessages = false;
+			lockscreen = false;
 		}
 
 		const char *idleScript = nullptr;
@@ -89,6 +91,11 @@ class HyperTalkActionsTestSuite : public CxxTest::TestSuite {
 		bool lockMessages() const override {
 			return lockmessages;
 		}
+
+		void lockScreen() override { lockscreen = true; }
+		void unlockScreen() override { lockscreen = false; }
+		bool screenLocked() const override { return lockscreen; }
+		void resetScreenLock() override { lockscreen = false; }
 
 		bool setHilite(Director::HcHiliteTargetKind kind, const Common::String &ref, bool value) override {
 			HiliteCall call;
@@ -379,6 +386,40 @@ public:
 		TS_ASSERT(_sink.movies[1].clickBlocking);
 		TS_ASSERT_EQUALS(_sink.movies[1].movie, Common::String("clickmovie"));
 		TS_ASSERT_EQUALS(_sink.movies[1].rangeEnd, 6);
+	}
+
+	void test_lockScreen() {
+		// Statements: lock, read the property, unlock with an effect
+		// (the effect reaches the visual sink, as a visual statement).
+		const char *scriptText = "on mouseUp\n"
+			"  global OUT\n"
+			"  lock screen\n"
+			"  put the lockScreen into OUT\n"
+			"  unlock screen with dissolve fast\n"
+			"  put the lockScreen into OUT\n"
+			"end mouseUp";
+		bool found = false;
+		TS_ASSERT(Director::hcRunHyperTalkHandler(scriptText, "mouseUp", found));
+		TS_ASSERT(found);
+		Common::String out;
+		TS_ASSERT(Director::hcGetGlobalString("OUT", out));
+		TS_ASSERT_EQUALS(out, Common::String("false"));
+		TS_ASSERT(!_sink.screenLocked());
+		TS_ASSERT_EQUALS(_sink.visuals.size(), 1u);
+		if (_sink.visuals.size())
+			TS_ASSERT_EQUALS(_sink.visuals[0], Common::String("dissolve fast"));
+
+		// Property mish-mash: set lockscreen true, unlock by statement.
+		// (global OUT must be redeclared: a handlerless script otherwise
+		// writes a local and the global keeps its previous value.)
+		TS_ASSERT(Director::hcRunHyperTalkScript("global OUT\n"
+			"set lockscreen to true\n"
+			"put the lockScreen into OUT"));
+		TS_ASSERT(_sink.screenLocked());
+		TS_ASSERT(Director::hcGetGlobalString("OUT", out));
+		TS_ASSERT_EQUALS(out, Common::String("true"));
+		TS_ASSERT(Director::hcRunHyperTalkScript("unlock screen"));
+		TS_ASSERT(!_sink.screenLocked());
 	}
 
 	void test_visual() {

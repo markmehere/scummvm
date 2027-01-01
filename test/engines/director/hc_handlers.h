@@ -8,7 +8,7 @@
  * OXT executor: parsing `on <message>` handlers from a script and
  * running one by name, with real handler locals and globals.
  */
-class HyperTalkHandlersTestSuite : public CxxTest::TestSuite {
+class HCHandlersTestSuite : public CxxTest::TestSuite {
 public:
 	static void setUpSuite() {
 		Director::hcEnsureHyperTalkInit();

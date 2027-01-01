@@ -7,14 +7,14 @@
 #include "engines/director/hc/hcwait-sink.h"
 
 /**
- * Test suite for the HyperTalk `wait` statement through the imported
+ * Test suite for the HC `wait` statement through the imported
  * OXT executor. A recording fake wait sink stands in for the Director
  * pump (engines/director/hc_wait.cpp): each wait() call is one pump
  * slice, and the fake advances the mouse-button / sound state the
  * waited-on condition reads, so no test can spin. Pump counts are
  * asserted and the fake aborts after a hard bound.
  */
-class HyperTalkWaitTestSuite : public CxxTest::TestSuite {
+class HCWaitTestSuite : public CxxTest::TestSuite {
 	struct FakePlaySink : Director::HcPlaySink {
 		Common::String current;
 

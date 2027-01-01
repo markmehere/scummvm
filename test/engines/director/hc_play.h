@@ -6,12 +6,12 @@
 #include "engines/director/hc/hcplay-sink.h"
 
 /**
- * Test suite for the HyperTalk `play` statement through the imported
+ * Test suite for the HC `play` statement through the imported
  * OXT executor. A recording fake sink captures enqueue/stop calls at
  * the Director boundary (the real sink is hc_sound.cpp's queue on
  * the mixer); `the sound` is checked through the script itself.
  */
-class HyperTalkPlayTestSuite : public CxxTest::TestSuite {
+class HCPlayTestSuite : public CxxTest::TestSuite {
 	struct FakePlaySink : Director::HcPlaySink {
 		Common::Array<Director::HcPlayRequest> requests;
 		int stopCount;

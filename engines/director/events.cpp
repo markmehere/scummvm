@@ -177,8 +177,18 @@ void DirectorEngine::showHCCard(MCHcstak *stack, MCHccard *card) {
 		return;
 	setCurrentWindow(_stage);
 	g_lingo->switchStateFromWindow();
-	_prevStack = _activeStack; // for a future fade: what we are leaving
-	_prevCard = _activeCard;
+	// prev <- active, except under lockscreen: the first locked go
+	// freezes _prev at the pre-lock card (the fade source), later
+	// locked gos move only _active, so _prev/_active stay true at
+	// unlock however many cards were shown in between.
+	if (!_stage->getHCScreenLocked()) {
+		_prevStack = _activeStack;
+		_prevCard = _activeCard;
+	} else if (!_hcLockPrevFrozen) {
+		_prevStack = _activeStack;
+		_prevCard = _activeCard;
+		_hcLockPrevFrozen = true;
+	}
 	_activeStack = stack;
 	_activeCard = card;
 	_currentWindow->setHCCard(stack, card); // supersedes any queued movie and stops its sound

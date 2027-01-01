@@ -81,6 +81,11 @@ MCStatement *MCN_new_statement(int16 which)
 		return new MCInclude(false);
 	case S_LOCAL:
 		return new MCLocalVariable;
+	// PoC: HyperCard lock/unlock (trimmed, hc/hcaction.cpp)
+	case S_LOCK:
+		return new MCLock;
+	case S_UNLOCK:
+		return new MCUnlock;
     // PoC: S_LOG / S_MAC_SET_ICON deleted (no object graph yet)
     case S_MARK:
 		return new MCMarkCommand;

@@ -73,6 +73,16 @@ public:
 	virtual void setCursor(const Common::String &cursor) = 0;
 	virtual void setLockMessages(bool lock) = 0;
 	virtual bool lockMessages() const = 0;
+	// lockscreen: a plain boolean (the OXT reference counts nestings;
+	// Osmo scripts lock once, and double lock/unlock are idempotent
+	// here). While locked, presenting is held off in Window::render;
+	// changes accumulate against the active card and appear at unlock.
+	virtual void lockScreen() = 0;
+	virtual void unlockScreen() = 0;
+	virtual bool screenLocked() const = 0;
+	// Handler-end safety net (deviation from the reference): force
+	// unlock so a script that exits while locked cannot freeze us.
+	virtual void resetScreenLock() = 0;
 	// ref is the evaluated button number/id from the script.
 	virtual bool setHilite(HcHiliteTargetKind kind, const Common::String &ref, bool value) = 0;
 };

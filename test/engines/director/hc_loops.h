@@ -4,13 +4,13 @@
 #include "engines/director/hc_exec.h"
 
 /**
- * Test suite for HyperTalk loop and conditional statements through
+ * Test suite for HC loop and conditional statements through
  * the imported OXT executor (engines/director/hc_exec.cpp).
  *
  * Globals persist for the process, so every script assigns before
  * it reads.
  */
-class HyperTalkLoopsTestSuite : public CxxTest::TestSuite {
+class HCLoopsTestSuite : public CxxTest::TestSuite {
 public:
 	static void setUpSuite() {
 		Director::hcEnsureHyperTalkInit();

@@ -116,31 +116,11 @@ MCHcstak *findStackByName(const Common::String &name) {
 // card pair bouncing between each other cannot recurse forever.
 int gotoDepth = 0;
 const int kMaxGotoDepth = 8;
+// Handler nesting (a go runs the new card's idle inside the outer
+// handler): the lockscreen safety reset fires only at the outermost
+// dispatch, so a lock spanning a go/idle is not cut short.
+int handlerDepth = 0;
 
-// Dead cards: cards we must never land on. Purely a navigation list --
-// a "go to" naming one is skipped and execution continues with the
-// next statement, so the script's following goto (if any) still fires.
-// (Copied from hc_mock_parser.cpp at the OXT cutover.)
-// EDIT ME: add a card id per line as new dead cards are found.
-//
-// 21267 (CO.4): the wait card. CO.4/20894's background script is
-//   go to card id 21267
-//   wait 20
-//   visual dissolve
-//   go to card id 22264
-// i.e. 21267 is a momentary pass-through (full-screen bitmap, no
-// script, no buttons): in HyperCard the wait+dissolve carries straight
-// on to 22264, but halt-on-first-goto strands us on it forever.
-const uint32 kDeadCardIds[] = {
-	21267, 10349, 8284, 11622, 4093, 13699, 10463, 6891, 29337
-};
-
-bool isDeadCard(uint32 cardId) {
-	for (uint i = 0; i < sizeof(kDeadCardIds) / sizeof(kDeadCardIds[0]); ++i)
-		if (kDeadCardIds[i] == cardId)
-			return true;
-	return false;
-}
 
 // The nth (1-based) button in list order, or by id when byId.
 MCHcbutton *buttonByRef(MCHcbutton *buttons, const Common::String &ref, bool byId) {
@@ -170,6 +150,7 @@ public:
 	bool navigated = false;
 	Common::Point clickPos;
 	bool lockmessages = false;
+	bool lockscreen = false; // boolean, per design: double lock/unlock idempotent
 
 	bool goToCard(HcGoMode mode, const Common::String &stackName, int32_t cardId, const Common::String &cardName) override {
 		MCHcstak *targetStack = stackName.empty() ? stack : findStackByName(stackName);
@@ -210,10 +191,7 @@ public:
 			        targetStack->name ? targetStack->name : "(noname)", cardId, cardName.c_str());
 			return false;
 		}
-		if (isDeadCard(target->id)) {
-			debug("osmo hc go: card %u is a known dead card, skipping", target->id);
-			return true; // handled: execution continues with the next statement
-		}
+
 		if (!g_director)
 			return false;
 		if (g_director->_hcRightClickSuppressGoto) {
@@ -249,20 +227,16 @@ public:
 		}
 		if (!stage)
 			return false;
-		// Prepared in the request, not yet applied by the movie
-		// bridge (Window::playHCMovie has no tempo/range/loop/
-		// sound parameters yet); blocking is applied here below.
-		if (req.hasTempo)
-			debug("osmo hc movie: movietempo %g not applied yet (score tempo used)", req.tempo);
-		if (req.hasRange)
-			debug("osmo hc movie: movierange %d,%d not applied yet", req.rangeStart, req.rangeEnd);
-		if (req.loop)
+		// movierange (and movieloop at a range end), movienosound and
+		// movietempo are applied by the movie bridge; a loop with no
+		// explicit range end is not yet. Blocking below.
+		if (req.loop && !(req.hasRange && req.rangeEnd > 0))
 			debug("osmo hc movie: movieloop not applied yet");
-		if (req.noSound)
-			debug("osmo hc movie: movienosound not applied yet");
 		Common::Point at = req.hasLocation ? Common::Point(req.locX, req.locY) : clickPos;
 		bool centre = req.hasLocation || req.centreAtClick;
-		if (!stage->playHCMovie(req.movie, centre, at, req.persistAfterFinish, req.noClear))
+		if (!stage->playHCMovie(req.movie, centre, at, req.persistAfterFinish, req.noClear,
+		                        req.hasRange, req.rangeStart, req.rangeEnd, req.loop, req.noSound,
+				                        req.hasTempo, req.tempo))
 			return false;
 
 		// HyperCard playMovie BLOCKS until the movie finishes --
@@ -319,6 +293,58 @@ public:
 	bool lockMessages() const override {
 		return lockmessages;
 	}
+
+	void lockScreen() override {
+		if (lockscreen) {
+			debug("osmo hc lock: lock screen while already locked, ignored");
+			return;
+		}
+		// Catch-up (reference: MCRedrawCatchUpScreen): present the
+		// current card once so the frozen image is up to date.
+		Window *stage = g_director ? g_director->getStage() : nullptr;
+		if (stage && (stage->getHCCard() || stage->getHCStack())) {
+			stage->render(true);
+			g_director->draw();
+		}
+		lockscreen = true;
+		syncLockGate();
+		debug("osmo hc lock: screen locked");
+	}
+
+	void unlockScreen() override {
+		if (!lockscreen) {
+			debug("osmo hc lock: unlock screen while unlocked, ignored");
+			return;
+		}
+		lockscreen = false;
+		syncLockGate();
+		debug("osmo hc lock: screen unlocked");
+	}
+
+	bool screenLocked() const override {
+		return lockscreen;
+	}
+
+	void resetScreenLock() override {
+		if (!lockscreen)
+			return;
+		warning("osmo hc lock: screen still locked at end of handler, forcing unlock");
+		lockscreen = false;
+		syncLockGate();
+	}
+
+private:
+	void syncLockGate() {
+		Window *stage = g_director ? g_director->getStage() : nullptr;
+		if (stage)
+			stage->setHCScreenLocked(lockscreen);
+		// Dropping the gate re-arms the _prev freeze in showHCCard:
+		// the next lock freezes at that lock's pre-go card.
+		if (!lockscreen && g_director)
+			g_director->_hcLockPrevFrozen = false;
+	}
+
+public:
 
 	bool setHilite(HcHiliteTargetKind kind, const Common::String &ref, bool value) override {
 		MCHcbutton *button = nullptr;
@@ -396,6 +422,8 @@ bool runOxtHandler(MCHcstak *stack, MCHccard *card, const char *script, const ch
 	s_actionSink.meIsBackground = meIsBackground;
 	s_actionSink.clickPos = clickPos;
 	s_actionSink.navigated = false;
+	const bool outermostHandler = handlerDepth == 0;
+	++handlerDepth;
 	// `the short id of this card` reads the dispatched card
 	hcSetCurrentCardId(card ? (int32_t)card->id : 0);
 	if (Common::String(handler).equalsIgnoreCase("mouseDown") ||
@@ -409,6 +437,9 @@ bool runOxtHandler(MCHcstak *stack, MCHccard *card, const char *script, const ch
 
 	bool found = false;
 	bool ok = hcRunHyperTalkHandler(script, handler, found);
+	--handlerDepth;
+	if (outermostHandler)
+		s_actionSink.resetScreenLock();
 	if (!found)
 		return false;
 	debug("osmo hc: %s on %s (card %u)%s", label, handler, card ? card->id : 0, ok ? "" : " (error)");

@@ -171,13 +171,24 @@ public:
 	void setHCCard(MCHcstak *stack, MCHccard *card);
 	MCHccard *getHCCard() const { return _hcCard; }
 
+	// HyperCard lockscreen (boolean, owned by the action sink in
+	// hc_actions.cpp and mirrored here): while true, render() presents
+	// nothing new -- the surface keeps the pre-lock card, _hcDirty
+	// stays set, and everything accumulated appears at unlock.
+	void setHCScreenLocked(bool locked) { _hcScreenLocked = locked; }
+	bool getHCScreenLocked() const { return _hcScreenLocked; }
+
 	// HyperCard playMovie: play a Director movie as an overlay on the
 	// showing card (embedded, so it neither replaces the card nor resizes
 	// the stage). Only valid while a card/stack is showing; pure Director
-	// windows refuse it and play their movie as before. One at a time,
-	// played once (no looping). centerAt centres it on atPos (the click),
-	// otherwise it plays at (0, 0).
-	bool playHCMovie(const Common::String &name, bool centerAt, const Common::Point &atPos, bool persistAfterFinish = false, bool noClear = false);
+	// windows have neither set and play their movie as before. One at a time,
+	// played once (no looping, except movieloop with an explicit range end:
+	// it restarts at the range start). centerAt centres it on atPos (the
+	// click), otherwise it plays at (0, 0). hasRange plays frames
+	// rangeStart..rangeEnd inclusive (rangeEnd < 1, HyperCard's `r`/empty,
+	// means to the last frame; both are clamped to the score), starting
+	// at rangeStart.
+	bool playHCMovie(const Common::String &name, bool centerAt, const Common::Point &atPos, bool persistAfterFinish = false, bool noClear = false, bool hasRange = false, int rangeStart = 1, int rangeEnd = -1, bool loop = false, bool noSound = false, bool hasTempo = false, double tempo = 0);
 	void stopHCMovie(bool keepPersistedFrame = false);
 	bool hcMovieIsPlaying() const { return _hcMovie != nullptr; }
 
@@ -293,6 +304,7 @@ private:
 	MCHcstak *_hcStack;
 	MCHccard *_hcCard;
 	bool _hcDirty;
+	bool _hcScreenLocked;
 	// The playMovie overlay (owned, embedded in this window). Origin is
 	// where the movie's top-left lands on the card surface.
 	Movie *_hcMovie;
@@ -300,6 +312,13 @@ private:
 	uint16 _hcMovieLastFrame;
 	bool _hcMoviePersist;
 	bool _hcMovieNoClear; // movienoclear: suppresses the active-rect whitening in render()
+	bool _hcMovieHasRange;
+	int _hcMovieRangeStart; // first frame to play when _hcMovieHasRange (>= 1)
+	int _hcMovieRangeEnd; // inclusive last frame, or -1 for the score end
+	bool _hcMovieLoop; // movieloop with an explicit range end: restart at rangeStart
+	bool _hcMovieHasTempo;
+	double _hcMovieTempo; // movietempo, frames per second (overrides the score tempo channel)
+	bool _hcMovieRangeEndPending; // range end reached and rendered: finish/loop on next step
 	Common::Rect _hcMovieActiveRect; // union of bboxes of sprites that change between frames (movie coords)
 	Graphics::ManagedSurface *_hcPersistSurface;
 	Common::String _currentPath;

@@ -72,11 +72,19 @@ Window::Window(int id, bool scrollable, bool resizable, bool editable, Graphics:
 	_hcStack = nullptr;
 	_hcCard = nullptr;
 	_hcDirty = false;
+	_hcScreenLocked = false;
 	_hcMovie = nullptr;
 	_hcMovieOrigin = Common::Point(0, 0);
 	_hcMovieLastFrame = 0;
 	_hcMoviePersist = false;
 	_hcMovieNoClear = false;
+	_hcMovieHasRange = false;
+	_hcMovieRangeStart = 1;
+	_hcMovieRangeEnd = -1;
+	_hcMovieLoop = false;
+	_hcMovieHasTempo = false;
+	_hcMovieTempo = 0;
+	_hcMovieRangeEndPending = false;
 	_hcMovieActiveRect = Common::Rect();
 	_hcPersistSurface = nullptr;
 	_nextMovie.frameI = -1;
@@ -252,6 +260,11 @@ void Window::renderChannel(Channel *channel, const Common::Rect &rect, Graphics:
 
 bool Window::render(bool forceRedraw, Graphics::ManagedSurface *blitTo) {
 	if (_hcCard || _hcStack) {
+		// lockscreen: present nothing new (the surface keeps the
+		// pre-lock card). _hcDirty stays set, so the accumulated card
+		// appears at unlock. Offscreen renders (snapshots) unaffected.
+		if (!blitTo && _hcScreenLocked)
+			return true;
 		if (!blitTo)
 			blitTo = _window->getSurface();
 		// While a playMovie overlay is up the card is redrawn every frame
@@ -617,7 +630,7 @@ void Window::setHCCard(MCHcstak *stack, MCHccard *card) {
 		_nextMovie.movie.clear(); // showing a card supersedes a queued movie
 }
 
-bool Window::playHCMovie(const Common::String &name, bool centerAt, const Common::Point &atPos, bool persistAfterFinish, bool noClear) {
+bool Window::playHCMovie(const Common::String &name, bool centerAt, const Common::Point &atPos, bool persistAfterFinish, bool noClear, bool hasRange, int rangeStart, int rangeEnd, bool loop, bool noSound, bool hasTempo, double tempo) {
 	if (_hcMovie) {
 		warning("osmo hc movie: '%s' not played: a movie is already playing", name.c_str());
 		return false;
@@ -645,6 +658,8 @@ bool Window::playHCMovie(const Common::String &name, bool centerAt, const Common
 	// this window but must not resize it, recolour it, or take its palette.
 	_hcMovie = new Movie(this);
 	_hcMovie->_isEmbedded = true;
+	_hcMovie->_isHCOverlay = true;
+	_hcMovie->_hcNoSound = noSound;
 	_hcMovie->setArchive(archive);
 	if (!_hcMovie->loadArchive()) {
 		warning("osmo hc movie: '%s' failed to load", name.c_str());
@@ -658,6 +673,33 @@ bool Window::playHCMovie(const Common::String &name, bool centerAt, const Common
 		for (auto &sprite : frame->_sprites)
 			if (sprite && !sprite->_castId.isNull())
 				sprite->setCast(sprite->_castId, false);
+	// movierange, resolved against this score: end < 1 (`r`/empty) is
+	// the last frame, an end past the score stops at its last frame
+	// (getFramesNum() is one past the last frame: Score wraps there).
+	_hcMovieHasRange = hasRange;
+	_hcMovieLoop = false;
+	_hcMovieHasTempo = hasTempo && tempo > 0;
+	_hcMovieTempo = _hcMovieHasTempo ? tempo : 0;
+	if (_hcMovieHasTempo)
+		debug("osmo hc movie: movietempo %g", tempo);
+	_hcMovieRangeEndPending = false;
+	_hcMovieRangeStart = 1;
+	_hcMovieRangeEnd = -1;
+	if (hasRange) {
+		const int lastFrame = (int)score->getFramesNum() - 1;
+		const int start = rangeStart < 1 ? 1 : rangeStart;
+		const int end = rangeEnd < 1 ? -1 : MIN(rangeEnd, lastFrame);
+		if (lastFrame < 1 || start > lastFrame || (end != -1 && end < start)) {
+			warning("osmo hc movie: '%s' not played: movierange %d,%d is outside the %d frames", name.c_str(), rangeStart, rangeEnd, lastFrame);
+			delete _hcMovie;
+			_hcMovie = nullptr;
+			return false;
+		}
+		_hcMovieRangeStart = start;
+		_hcMovieRangeEnd = end;
+		_hcMovieLoop = loop && end != -1;
+		debug("osmo hc movie: movierange %d,%d (of %d frames%s)", start, end == -1 ? lastFrame : end, lastFrame, _hcMovieLoop ? ", loops" : "");
+	}
 	// Interactivity stays on so frames advance and channels refresh;
 	// being embedded keeps them off-screen until compositeHCMovie().
 	// startPlay() is deferred to the first stepHCMovie(), where the
@@ -688,7 +730,10 @@ bool Window::playHCMovie(const Common::String &name, bool centerAt, const Common
 				continue;
 			Common::Rect bbox = sprite->getBbox(false);
 			extendRect(contentRect, bbox);
-			if (fi > 0) {
+			// With a range, only frames that will play contribute to
+			// the active rect (content bounds above stay whole-score).
+			if (fi > 0 && (!_hcMovieHasRange
+			        || ((int)fi + 1 >= _hcMovieRangeStart && (_hcMovieRangeEnd == -1 || (int)fi + 1 <= _hcMovieRangeEnd)))) {
 				Frame *prevFrame = score->_scoreCache[fi - 1];
 				Sprite *prev = si < prevFrame->_sprites.size() ? prevFrame->_sprites[si] : nullptr;
 				bool prevValid = prev && prev->_spriteType != kInactiveSprite
@@ -732,6 +777,13 @@ void Window::stopHCMovie(bool keepPersistedFrame) {
 	_hcMovieLastFrame = 0;
 	_hcMoviePersist = false;
 	_hcMovieNoClear = false;
+	_hcMovieHasRange = false;
+	_hcMovieRangeStart = 1;
+	_hcMovieRangeEnd = -1;
+	_hcMovieLoop = false;
+	_hcMovieHasTempo = false;
+	_hcMovieTempo = 0;
+	_hcMovieRangeEndPending = false;
 	if (!keepPersistedFrame) {
 		delete _hcPersistSurface;
 		_hcPersistSurface = nullptr;
@@ -741,27 +793,17 @@ void Window::stopHCMovie(bool keepPersistedFrame) {
 
 // One step of the overlay score. Played once only: a stopped score, or
 // the playhead wrapping past the last frame back to frame 1 (the score
-// engine's default loop), ends playback and returns to the card.
+// engine's default loop), ends playback and returns to the card. With
+// movierange, playback starts at the range start and ends at the
+// (inclusive) range end instead; movieloop then restarts at the start.
 void Window::stepHCMovie() {
 	Score *score = _hcMovie->getScore();
-	Movie *hostMovie = _currentMovie;
-	setCurrentMovie(_hcMovie); // scripts see the overlay as current
-	if (score->_playState == kPlayNotStarted) {
-		score->startPlay();
-		_hcMovieLastFrame = score->getCurrentFrameNum();
-	}
-	score->step();
-	setCurrentMovie(hostMovie);
-	uint16 curFrame = score->getCurrentFrameNum();
-	if (curFrame != _hcMovieLastFrame)
-		debug("osmo hc movie: frame %d (rate %d)", curFrame, score->_currentFrameRate);
-	bool wrapped = curFrame < _hcMovieLastFrame;
-	_hcMovieLastFrame = curFrame;
-	if (score->_playState == kPlayStopped || wrapped) {
+	// Capture-then-stop shared by the range-end and natural-end paths.
+	// The window surface must still hold the last rendered frame: for
+	// a range end this runs on the step after that frame rendered, for
+	// a wrap the new frame 1 has not been drawn yet either.
+	auto finishHCMovie = [this]() {
 		if (_hcMoviePersist) {
-			// Capture now: the window surface still holds the last
-			// rendered frame. This step may already have wrapped the
-			// score to frame 1, but that frame has not been drawn yet.
 			Graphics::ManagedSurface *surf = _window->getSurface();
 			if (surf) {
 				delete _hcPersistSurface;
@@ -770,8 +812,79 @@ void Window::stepHCMovie() {
 				debug("osmo hc movie: final frame persisted (movienoupdate)");
 			}
 		}
+		// A movie that ends on its own stops its score sound (channels
+		// 1/2); a segment ending mid-sound must not bleed into the next
+		// card. Deliberately only here, on the natural-finish path --
+		// stopHCMovie() (card switch, a superseding movie, moviestop)
+		// leaves other sounds alone.
+		_soundManager->stopSound(1);
+		_soundManager->stopSound(2);
 		stopHCMovie(_hcPersistSurface != nullptr);
+	};
+	bool loopedToRangeStart = false;
+	if (_hcMovieRangeEndPending) {
+		// The end frame rendered on the previous step; give it its
+		// tempo slot, then finish or loop without advancing past it.
+		if (score->_playState != kPlayStopped && score->_nextFrameTime > g_system->getMillis())
+			return;
+		_hcMovieRangeEndPending = false;
+		if (!_hcMovieLoop) {
+			finishHCMovie();
+			return;
+		}
+		score->setCurrentFrame(_hcMovieRangeStart);
+		loopedToRangeStart = true;
+		debug("osmo hc movie: movierange end %d reached, looping to %d", _hcMovieRangeEnd, _hcMovieRangeStart);
 	}
+	Movie *hostMovie = _currentMovie;
+	setCurrentMovie(_hcMovie); // scripts see the overlay as current
+	bool startedNow = false;
+	if (score->_playState == kPlayNotStarted) {
+		startedNow = true;
+		if (_hcMovieHasRange)
+			score->setCurrentFrame(_hcMovieRangeStart);
+		score->startPlay();
+		_hcMovieLastFrame = score->getCurrentFrameNum();
+		if (_hcMovieHasRange) {
+			// startPlay() loaded the range start, but the step() below
+			// would advance past it before its first render (the same
+			// skip frame 1 gets on the un-ranged path). Re-queue the
+			// same frame so it is the first shown (and logged) frame.
+			score->setCurrentFrame(_hcMovieRangeStart);
+			_hcMovieLastFrame = 0;
+		}
+	}
+	uint16 frameBeforeStep = score->getCurrentFrameNum();
+	score->step();
+	setCurrentMovie(hostMovie);
+	uint16 curFrame = score->getCurrentFrameNum();
+	if (_hcMovieHasTempo && (curFrame != frameBeforeStep || startedNow)) {
+		// movietempo overrides the score tempo channel for this overlay:
+		// the frame that just became current gets a full movietempo
+		// slot. Only on an advance (or the first step), never while
+		// waiting -- pushing _nextFrameTime out on waiting steps would
+		// starve playback. (Score::setPuppetTempo would be the other
+		// hook, but updateNextFrameTime() clears it whenever the score
+		// tempo changes, so it does not stick here.)
+		score->_nextFrameTime = g_system->getMillis() + (uint32)(1000.0 / _hcMovieTempo);
+		score->_currentFrameRate = (byte)MIN(255.0, _hcMovieTempo);
+	}
+	if (curFrame != _hcMovieLastFrame)
+		debug("osmo hc movie: frame %d (rate %d)", curFrame, score->_currentFrameRate);
+	bool wrapped = curFrame < _hcMovieLastFrame;
+	_hcMovieLastFrame = curFrame;
+	if (loopedToRangeStart)
+		wrapped = false; // our own jump back, not the score wrapping
+	if (_hcMovieHasRange && _hcMovieRangeEnd > 0 && (int)curFrame >= _hcMovieRangeEnd
+	        && score->_playState != kPlayStopped) {
+		// Inclusive end: defer the finish to the next step, after this
+		// frame has rendered (stopping here would lose it, and a
+		// persisted frame would capture its predecessor).
+		_hcMovieRangeEndPending = true;
+		return;
+	}
+	if (score->_playState == kPlayStopped || wrapped)
+		finishHCMovie();
 }
 
 

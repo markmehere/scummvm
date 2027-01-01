@@ -2179,6 +2179,15 @@ void MCProperty::eval_ctxt(MCExecContext& ctxt, MCExecValue& r_value)
 		return;
 	}
 
+	// `the lockScreen`: the sink's boolean, as "true"/"false".
+	if (which == P_LOCK_SCREEN) {
+		Director::HcActionSink *t_sink = Director::hcGetActionSink();
+		if (t_sink != nullptr && MCStringFormat(r_value . stringref_value, "%s", t_sink->screenLocked() ? "true" : "false")) {
+			r_value . type = kMCExecValueTypeStringRef;
+			return;
+		}
+	}
+
 	debug("osmo hc stub: MCProperty::eval_ctxt property %d", (int)which);
 	ctxt.Throw();
 }
@@ -2186,10 +2195,11 @@ void MCProperty::eval_ctxt(MCExecContext& ctxt, MCExecValue& r_value)
 void MCProperty::set(MCExecContext& ctxt, MCExecValue p_value)
 {
 	// PoC bridge (hc/hcaction.cpp sink): the properties Cosmic Osmo
-	// scripts set -- cursor, lockmessages, hilite. Everything else
-	// keeps the stub contract (log + throw, never fake success).
+	// scripts set -- cursor, lockmessages, lockscreen, hilite.
+	// Everything else keeps the stub contract (log + throw, never
+	// fake success).
 	Director::HcActionSink *t_sink = Director::hcGetActionSink();
-	if (t_sink == nullptr || (which != P_CURSOR && which != P_LOCK_MESSAGES && which != P_HILITE))
+	if (t_sink == nullptr || (which != P_CURSOR && which != P_LOCK_MESSAGES && which != P_LOCK_SCREEN && which != P_HILITE))
 	{
 		debug("osmo hc stub: MCProperty::set property %d", (int)which);
 		MCExecTypeRelease(p_value);
@@ -2215,6 +2225,14 @@ void MCProperty::set(MCExecContext& ctxt, MCExecValue p_value)
 		return;
 	case P_LOCK_MESSAGES:
 		t_sink->setLockMessages(t_text.equalsIgnoreCase("true") || t_text == "1");
+		return;
+	case P_LOCK_SCREEN:
+		// Reference: true locks, false unlocks (with queued effects;
+		// none are queued here, `unlock screen with ...` owns those).
+		if (t_text.equalsIgnoreCase("true") || t_text == "1")
+			t_sink->lockScreen();
+		else
+			t_sink->unlockScreen();
 		return;
 	case P_HILITE: {
 		Director::HcHiliteTargetKind t_kind = Director::kHcHiliteMe;

@@ -89,6 +89,7 @@ Parsing starts in files such as `scriptpt`, `keywords`, `hndlrlst`, `newobj` and
 - Stubs must log their name and set an execution error. Never fake success.
 - Read only relevant files and avoid repo-wide searches (dump-processing scripts are the exception).
 - Use `debug(...)` from `common/debug.h` sparingly: about 50 lines per run, never thousands.
+- The developer will ocassionally switch to Ask or Minimal reducing the tools available to you to force you to answer questions or think about things. In these modes editing files will fail and you _must_ inform the developer you are missing _write_ permissions. _Do not keep looping_ looking for a file with write permissions you will not find one.
 
 ## When blocked or finished
 - For blockers and missing symbols, report the file, the symbol and the dependency chain.

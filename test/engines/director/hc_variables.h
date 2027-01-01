@@ -4,14 +4,14 @@
 #include "engines/director/hc_exec.h"
 
 /**
- * Test suite for HyperTalk variable statements through the imported
+ * Test suite for HC variable statements through the imported
  * OXT executor (engines/director/hc_exec.cpp): global, put, && and
  * chunk expressions.
  *
  * Globals persist for the process, so every script assigns before
  * it reads.
  */
-class HyperTalkVariablesTestSuite : public CxxTest::TestSuite {
+class HCVariablesTestSuite : public CxxTest::TestSuite {
 public:
 	static void setUpSuite() {
 		Director::hcEnsureHyperTalkInit();

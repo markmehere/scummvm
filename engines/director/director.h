@@ -273,10 +273,15 @@ public:
 	MCHcstak *_activeStack = nullptr;
 	MCHccard *_activeCard = nullptr;
 	// The card showing before the last switch (borrowed, like _active*).
-	// Kept so a future visual fade can composite old -> new; nothing
-	// reads it yet. showHCCard() is the only place that moves these.
+	// Kept so a future visual fade can composite old -> new, and read
+	// by `go back` (hc_actions, one level). showHCCard() is the only
+	// place that moves these -- except under lockscreen, where the
+	// first go freezes _prev at the pre-lock card (the fade source
+	// for `unlock screen with <effect>`) and later locked gos move
+	// only _active. Cleared when the lock gate drops (hc_actions).
 	MCHcstak *_prevStack = nullptr;
 	MCHccard *_prevCard = nullptr;
+	bool _hcLockPrevFrozen = false;
 	// Show any card on the stage (prev <- active, then sets
 	// _activeStack/_activeCard). Stops no
 	// sound: a script "go to" must let a just-started sound survive the
