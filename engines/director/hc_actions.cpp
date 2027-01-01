@@ -150,6 +150,7 @@ public:
 	bool navigated = false;
 	Common::Point clickPos;
 	bool lockmessages = false;
+	bool lockrecent = false;
 	bool lockscreen = false; // boolean, per design: double lock/unlock idempotent
 
 	bool goToCard(HcGoMode mode, const Common::String &stackName, int32_t cardId, const Common::String &cardName) override {
@@ -294,6 +295,15 @@ public:
 		return lockmessages;
 	}
 
+	void setLockRecent(bool lock) override {
+		lockrecent = lock;
+		debug("osmo hc set: lockrecent to %s", lock ? "true" : "false");
+	}
+
+	bool lockRecent() const override {
+		return lockrecent;
+	}
+
 	void lockScreen() override {
 		if (lockscreen) {
 			debug("osmo hc lock: lock screen while already locked, ignored");
@@ -325,12 +335,20 @@ public:
 		return lockscreen;
 	}
 
-	void resetScreenLock() override {
-		if (!lockscreen)
+	void resetLocks() override {
+		// All three locks clear together at handler end (see
+		// hcaction-sink.h); syncLockGate only fires if the screen
+		// lock was actually on.
+		if (!lockscreen && !lockmessages && !lockrecent)
 			return;
-		warning("osmo hc lock: screen still locked at end of handler, forcing unlock");
-		lockscreen = false;
-		syncLockGate();
+		warning("osmo hc lock: locks still on at end of handler (screen=%d messages=%d recent=%d), forcing unlock",
+		        (int)lockscreen, (int)lockmessages, (int)lockrecent);
+		lockmessages = false;
+		lockrecent = false;
+		if (lockscreen) {
+			lockscreen = false;
+			syncLockGate();
+		}
 	}
 
 private:
@@ -439,7 +457,7 @@ bool runOxtHandler(MCHcstak *stack, MCHccard *card, const char *script, const ch
 	bool ok = hcRunHyperTalkHandler(script, handler, found);
 	--handlerDepth;
 	if (outermostHandler)
-		s_actionSink.resetScreenLock();
+		s_actionSink.resetLocks();
 	if (!found)
 		return false;
 	debug("osmo hc: %s on %s (card %u)%s", label, handler, card ? card->id : 0, ok ? "" : " (error)");

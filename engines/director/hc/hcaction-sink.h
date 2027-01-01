@@ -73,6 +73,12 @@ public:
 	virtual void setCursor(const Common::String &cursor) = 0;
 	virtual void setLockMessages(bool lock) = 0;
 	virtual bool lockMessages() const = 0;
+	// lockrecent: a plain boolean like lockmessages. In this PoC it
+	// is state only: there is no Recent-cards list to keep out of,
+	// and (per HyperCard's reference) it must not affect the trail
+	// `go back` walks, so nothing consults it.
+	virtual void setLockRecent(bool lock) = 0;
+	virtual bool lockRecent() const = 0;
 	// lockscreen: a plain boolean (the OXT reference counts nestings;
 	// Osmo scripts lock once, and double lock/unlock are idempotent
 	// here). While locked, presenting is held off in Window::render;
@@ -80,9 +86,13 @@ public:
 	virtual void lockScreen() = 0;
 	virtual void unlockScreen() = 0;
 	virtual bool screenLocked() const = 0;
-	// Handler-end safety net (deviation from the reference): force
-	// unlock so a script that exits while locked cannot freeze us.
-	virtual void resetScreenLock() = 0;
+	// Handler-end safety net: clear all three locks (screen,
+	// messages, recent) together, as the reference's idle-time
+	// resetprops does. Fires only at the outermost handler exit,
+	// so a lock spanning a nested go/idle is not cut short, but a
+	// script that exits while locked cannot leak state (a frozen
+	// screen, suppressed messages) into the next handler.
+	virtual void resetLocks() = 0;
 	// ref is the evaluated button number/id from the script.
 	virtual bool setHilite(HcHiliteTargetKind kind, const Common::String &ref, bool value) = 0;
 };

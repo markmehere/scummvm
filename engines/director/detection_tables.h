@@ -3189,7 +3189,7 @@ static const DirectorGameDescription gameDescriptions[] = {
 	{
 		{
 			"osmo", "v1.2 CD",
-			AD_ENTRY1s("vwIntroOsmo", "910c6e4bf76294802e985e5b55994a73", 11118),
+			AD_ENTRY1s("flower", "910c6e4bf76294802e985e5b55994a73", 11118),
 			Common::EN_ANY,
 			Common::kPlatformMacintosh,
 			(ADGF_CD|ADGF_MACRESFORK|SUPPORT_STATUS),

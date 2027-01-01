@@ -311,8 +311,8 @@ void MCVisualEffect::exec_ctxt(MCExecContext &ctxt) {
 }
 
 ////////////////////////////////////////////////////////////////////////////////
-// MCLock / MCUnlock (trimmed: screen and messages only; the other
-// lock targets were no-ops before and stay no-ops, logged)
+// MCLock / MCUnlock (trimmed: screen, messages and recent only;
+// the other lock targets were no-ops before and stay no-ops, logged)
 
 namespace {
 
@@ -381,6 +381,9 @@ void MCLock::exec_ctxt(MCExecContext &ctxt) {
 	case LC_MSGS:
 		t_sink->setLockMessages(true);
 		break;
+	case LC_RECENT:
+		t_sink->setLockRecent(true);
+		break;
 	default:
 		debug("osmo hc lock: lock target %d not supported, ignored", (int)which);
 		break;
@@ -432,6 +435,9 @@ void MCUnlock::exec_ctxt(MCExecContext &ctxt) {
 		break;
 	case LC_MSGS:
 		t_sink->setLockMessages(false);
+		break;
+	case LC_RECENT:
+		t_sink->setLockRecent(false);
 		break;
 	case LC_SCREEN_FOR_EFFECT:
 		debug("osmo hc lock: unlock screen for visual effect not supported, ignored");
@@ -602,4 +608,21 @@ void MCPlayMovie::exec_ctxt(MCExecContext &ctxt) {
 
 	if (!t_sink->playMovie(t_req))
 		warning("osmo hc playmovie: '%s' could not play", t_req.movie.c_str());
+}
+
+////////////////////////////////////////////////////////////////////////////////
+// MCXMemory (trimmed: HyperCard's xmemory XCMD as a deliberate no-op.
+// It asked 1990s HyperCard to free/compact memory; there is nothing
+// equivalent to do now, and scripts use no result from it, so it logs
+// and returns normally. Developer-directed exception to the stub
+// rule: see HANDOFF.md. The `(1)` argument is consumed, not evaluated.)
+
+Parse_stat MCXMemory::parse(MCScriptPoint &sp) {
+	initpoint(sp);
+	hcConsumeRestOfLine(sp);
+	return PS_NORMAL;
+}
+
+void MCXMemory::exec_ctxt(MCExecContext &) {
+	debug("osmo hc: xmemory(1) ignored");
 }

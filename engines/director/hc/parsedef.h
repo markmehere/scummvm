@@ -2223,7 +2223,9 @@ enum Statements {
     S_UNMARK,
     S_VISUAL,
     S_WAIT,
-    S_WRITE
+    S_WRITE,
+    // PoC: HyperCard xmemory XCMD as a statement (deliberate no-op)
+    S_XMEMORY
 };
 
 // types of characters found by lex

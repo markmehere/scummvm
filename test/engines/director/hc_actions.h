@@ -34,9 +34,10 @@ class HCActionsTestSuite : public CxxTest::TestSuite {
 		Common::Array<HiliteCall> hilites;
 		Common::String cursor;
 		bool lockmessages;
+		bool lockrecent;
 		bool lockscreen;
 
-		FakeActionSink() : lockmessages(false), lockscreen(false) {}
+		FakeActionSink() : lockmessages(false), lockrecent(false), lockscreen(false) {}
 
 		void reset() {
 			idleScript = nullptr;
@@ -47,6 +48,7 @@ class HCActionsTestSuite : public CxxTest::TestSuite {
 			hilites.clear();
 			cursor.clear();
 			lockmessages = false;
+			lockrecent = false;
 			lockscreen = false;
 		}
 
@@ -92,10 +94,18 @@ class HCActionsTestSuite : public CxxTest::TestSuite {
 			return lockmessages;
 		}
 
+		void setLockRecent(bool lock) override {
+			lockrecent = lock;
+		}
+
+		bool lockRecent() const override {
+			return lockrecent;
+		}
+
 		void lockScreen() override { lockscreen = true; }
 		void unlockScreen() override { lockscreen = false; }
 		bool screenLocked() const override { return lockscreen; }
-		void resetScreenLock() override { lockscreen = false; }
+		void resetLocks() override { lockscreen = false; lockmessages = false; lockrecent = false; }
 
 		bool setHilite(Director::HcHiliteTargetKind kind, const Common::String &ref, bool value) override {
 			HiliteCall call;
@@ -420,6 +430,78 @@ public:
 		TS_ASSERT_EQUALS(out, Common::String("true"));
 		TS_ASSERT(Director::hcRunHyperTalkScript("unlock screen"));
 		TS_ASSERT(!_sink.screenLocked());
+	}
+
+	void test_xmemoryNoOp() {
+		// HyperCard XCMD relied on by Osmo scripts (76 calls, all
+		// bare `xmemory(1)`): a deliberate no-op, so the statement
+		// after it must still run.
+		TS_ASSERT(Director::hcRunHyperTalkScript("xmemory(1)\nvisual dissolve"));
+		TS_ASSERT_EQUALS(_sink.visuals.size(), 1u);
+		if (_sink.visuals.size() == 1)
+			TS_ASSERT_EQUALS(_sink.visuals[0], Common::String("dissolve"));
+
+		// The conditional form seen in the dump:
+		// `if ... then xmemory(1)` on one line.
+		_sink.reset();
+		TS_ASSERT(Director::hcRunHyperTalkScript("if true then xmemory(1)\nvisual dissolve"));
+		TS_ASSERT_EQUALS(_sink.visuals.size(), 1u);
+	}
+
+	void test_lockMessagesAndRecentProperties() {
+		// Both properties set, then read back through `the ...`.
+		const char *scriptText = "on mouseUp\n"
+			"  global OUTM, OUTR\n"
+			"  set lockmessages to true\n"
+			"  set lockrecent to true\n"
+			"  put the lockmessages into OUTM\n"
+			"  put the lockrecent into OUTR\n"
+			"end mouseUp";
+		bool found = false;
+		TS_ASSERT(Director::hcRunHyperTalkHandler(scriptText, "mouseUp", found));
+		TS_ASSERT(found);
+		TS_ASSERT(_sink.lockmessages);
+		TS_ASSERT(_sink.lockrecent);
+		Common::String out;
+		TS_ASSERT(Director::hcGetGlobalString("OUTM", out));
+		TS_ASSERT_EQUALS(out, Common::String("true"));
+		TS_ASSERT(Director::hcGetGlobalString("OUTR", out));
+		TS_ASSERT_EQUALS(out, Common::String("true"));
+
+		// Cleared again by properties and by the unlock commands.
+		TS_ASSERT(Director::hcRunHyperTalkScript("global OUTM, OUTR\n"
+			"set lockmessages to false\n"
+			"unlock recent\n"
+			"put the lockmessages into OUTM\n"
+			"put the lockrecent into OUTR"));
+		TS_ASSERT(!_sink.lockmessages);
+		TS_ASSERT(!_sink.lockrecent);
+		TS_ASSERT(Director::hcGetGlobalString("OUTM", out));
+		TS_ASSERT_EQUALS(out, Common::String("false"));
+		TS_ASSERT(Director::hcGetGlobalString("OUTR", out));
+		TS_ASSERT_EQUALS(out, Common::String("false"));
+	}
+
+	void test_lockMessagesAndRecentCommands() {
+		// The full lock/unlock snippet as scripts spell it, in both
+		// forms; the statement after it must still run.
+		const char *scriptText = "on mouseUp\n"
+			"  set lockmessages to true\n"
+			"  set lockrecent to true\n"
+			"  lock messages\n"
+			"  lock recent\n"
+			"  set lockmessages to false\n"
+			"  set lockrecent to false\n"
+			"  unlock messages\n"
+			"  unlock recent\n"
+			"  visual dissolve\n"
+			"end mouseUp";
+		bool found = false;
+		TS_ASSERT(Director::hcRunHyperTalkHandler(scriptText, "mouseUp", found));
+		TS_ASSERT(found);
+		TS_ASSERT(!_sink.lockmessages);
+		TS_ASSERT(!_sink.lockrecent);
+		TS_ASSERT_EQUALS(_sink.visuals.size(), 1u);
 	}
 
 	void test_visual() {

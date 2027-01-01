@@ -1215,6 +1215,15 @@ public:
 	virtual void exec_ctxt(MCExecContext &);
 };
 
+// PoC: HyperCard xmemory XCMD (trimmed implementation in
+// hc/hcaction.cpp): deliberate no-op, argument ignored.
+class MCXMemory : public MCStatement
+{
+public:
+	virtual Parse_stat parse(MCScriptPoint &);
+	virtual void exec_ctxt(MCExecContext &);
+};
+
 class MCPrepare : public MCMM
 {
 public:

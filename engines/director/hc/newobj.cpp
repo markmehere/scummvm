@@ -129,6 +129,9 @@ MCStatement *MCN_new_statement(int16 which)
 		return new MCUnmark;
 	case S_WAIT:
 		return new MCWait;
+	// PoC: HyperCard xmemory (deliberate no-op, hc/hcaction.cpp)
+	case S_XMEMORY:
+		return new MCXMemory;
 	default:
 		break;
 	}

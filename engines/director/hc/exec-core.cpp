@@ -2179,10 +2179,14 @@ void MCProperty::eval_ctxt(MCExecContext& ctxt, MCExecValue& r_value)
 		return;
 	}
 
-	// `the lockScreen`: the sink's boolean, as "true"/"false".
-	if (which == P_LOCK_SCREEN) {
+	// `the lockScreen` / `the lockmessages` / `the lockrecent`:
+	// the sink's booleans, as "true"/"false".
+	if (which == P_LOCK_SCREEN || which == P_LOCK_MESSAGES || which == P_LOCK_RECENT) {
 		Director::HcActionSink *t_sink = Director::hcGetActionSink();
-		if (t_sink != nullptr && MCStringFormat(r_value . stringref_value, "%s", t_sink->screenLocked() ? "true" : "false")) {
+		bool t_locked = t_sink != nullptr && (which == P_LOCK_SCREEN ? t_sink->screenLocked()
+		                                  : which == P_LOCK_MESSAGES ? t_sink->lockMessages()
+		                                                           : t_sink->lockRecent());
+		if (t_sink != nullptr && MCStringFormat(r_value . stringref_value, "%s", t_locked ? "true" : "false")) {
 			r_value . type = kMCExecValueTypeStringRef;
 			return;
 		}
@@ -2195,11 +2199,11 @@ void MCProperty::eval_ctxt(MCExecContext& ctxt, MCExecValue& r_value)
 void MCProperty::set(MCExecContext& ctxt, MCExecValue p_value)
 {
 	// PoC bridge (hc/hcaction.cpp sink): the properties Cosmic Osmo
-	// scripts set -- cursor, lockmessages, lockscreen, hilite.
+	// scripts set -- cursor, lockmessages, lockrecent, lockscreen, hilite.
 	// Everything else keeps the stub contract (log + throw, never
 	// fake success).
 	Director::HcActionSink *t_sink = Director::hcGetActionSink();
-	if (t_sink == nullptr || (which != P_CURSOR && which != P_LOCK_MESSAGES && which != P_LOCK_SCREEN && which != P_HILITE))
+	if (t_sink == nullptr || (which != P_CURSOR && which != P_LOCK_MESSAGES && which != P_LOCK_RECENT && which != P_LOCK_SCREEN && which != P_HILITE))
 	{
 		debug("osmo hc stub: MCProperty::set property %d", (int)which);
 		MCExecTypeRelease(p_value);
@@ -2225,6 +2229,9 @@ void MCProperty::set(MCExecContext& ctxt, MCExecValue p_value)
 		return;
 	case P_LOCK_MESSAGES:
 		t_sink->setLockMessages(t_text.equalsIgnoreCase("true") || t_text == "1");
+		return;
+	case P_LOCK_RECENT:
+		t_sink->setLockRecent(t_text.equalsIgnoreCase("true") || t_text == "1");
 		return;
 	case P_LOCK_SCREEN:
 		// Reference: true locks, false unlocks (with queued effects;
