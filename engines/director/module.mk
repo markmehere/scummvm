@@ -232,6 +232,7 @@ MODULE_OBJS = \
 	hc_bmap_dump.o \
 	hc_actions.o \
 	hc_exec.o \
+	hc_script_print.o \
 	hc_mock_parser.o \
 	hc_sound.o \
 	hc_render.o \

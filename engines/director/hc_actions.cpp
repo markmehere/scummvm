@@ -16,6 +16,7 @@
 #include "director/director.h"
 #include "hc_actions.h"
 #include "hc_exec.h"
+#include "hc_script_print.h"
 #include "hc/hcnb.h"
 #include "hc/hcaction-sink.h"
 
@@ -182,6 +183,18 @@ public:
 		case kHcGoPrevCard:
 			target = card ? (MCHccard *)card->prev() : nullptr;
 			break;
+		case kHcGoBack:
+			// One level of history (showHCCard keeps _prevCard):
+			// repeated `go back` toggles between the two cards.
+			targetStack = g_director ? g_director->_prevStack : nullptr;
+			target = g_director ? g_director->_prevCard : nullptr;
+			break;
+		case kHcGoFirstCard:
+			target = targetStack ? targetStack->hccards : nullptr;
+			break;
+		case kHcGoLastCard:
+			target = (targetStack && targetStack->hccards) ? (MCHccard *)targetStack->hccards->prev() : nullptr;
+			break;
 		case kHcGoCardId:
 			target = findCardById(targetStack, (uint32)cardId);
 			break;
@@ -273,6 +286,33 @@ public:
 
 HcRealActionSink s_actionSink;
 
+
+// Does this script text contain an `on <handler>` line?
+bool scriptHasHandler(const char *script, const char *handler) {
+	const char *p = script;
+	while (*p) {
+		while (*p == ' ' || *p == '\t' || *p == '\r')
+			++p;
+		const char *lineEnd = p;
+		while (*lineEnd && *lineEnd != '\n')
+			++lineEnd;
+		if ((lineEnd - p > 2) && (p[0] == 'o' || p[0] == 'O') && (p[1] == 'n' || p[1] == 'N') && isspace((unsigned char)p[2])) {
+			const char *w = p + 2;
+			while (w < lineEnd && isspace((unsigned char)*w))
+				++w;
+			const char *wend = w;
+			while (wend < lineEnd && !isspace((unsigned char)*wend))
+				++wend;
+			if (Common::String(w, wend - w).equalsIgnoreCase(handler))
+				return true;
+		}
+		p = lineEnd;
+		if (*p == '\n')
+			++p;
+	}
+	return false;
+}
+
 // Run one object's handler through the OXT executor. Returns true
 // when the handler navigated (a goto fired), which stops the
 // dispatch: no outer handler runs against the new card.
@@ -285,6 +325,11 @@ bool runOxtHandler(MCHcstak *stack, MCHccard *card, const char *script, const ch
 	s_actionSink.meButton = meButton;
 	s_actionSink.meIsBackground = meIsBackground;
 	s_actionSink.navigated = false;
+
+	// Like the mock parser did: show the script being executed,
+	// re-indented so nested blocks are readable.
+	if (scriptHasHandler(script, handler))
+		hc_debug_print_script(label, script);
 
 	bool found = false;
 	bool ok = hcRunHyperTalkHandler(script, handler, found);

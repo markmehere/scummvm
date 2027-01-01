@@ -17,9 +17,8 @@
 
 #include "hc_exec.h"
 
-#include <cstdio>
-
 #include "common/debug.h"
+#include "common/textconsole.h" // warning()
 
 #include "hc/hc.h"
 #include "hc/osspec.h"
@@ -30,6 +29,7 @@
 #include "hc/handler.h"
 #include "hc/mcerror.h"
 
+#include "common/array.h"
 #include "common/hash-str.h"
 #include "common/hashmap.h"
 
@@ -46,6 +46,53 @@ void hcEnsureHyperTalkInit() {
 	X_open(0, nullptr, nullptr);
 	s_hcInitialized = true;
 }
+
+namespace {
+
+// Print the source line(s) around a parser-reported location.
+// Handler parses report 1-based lines; doscript's start-line may be
+// off by one, so the following line is printed too.
+void hcPrintSourceLine(const char *scriptText, uint16 line, uint16 pos, const char *kind) {
+	if (!scriptText || line == 0)
+		return;
+	Common::Array<Common::String> lines;
+	const char *p = scriptText;
+	while (true) {
+		const char *eol = strchr(p, '\n');
+		if (!eol) {
+			lines.push_back(p);
+			break;
+		}
+		lines.push_back(Common::String(p, eol - p));
+		p = eol + 1;
+	}
+	for (uint32 off = 0; off < 2; ++off) {
+		uint32 idx = (uint32)(line - 1) + off;
+		if (idx < lines.size())
+			warning("osmo hypertalk: %s at line %u:%u%s: %s", kind, line, pos, off ? " (next line)" : "", lines[idx].c_str());
+	}
+}
+
+void hcPrintErrorBuffer(const char *scriptText, MCError *err, const char *kind) {
+	if (!err)
+		return;
+	MCStringRef t_err = nullptr;
+	if (err->copyasstringref(t_err) && t_err) {
+		warning("osmo hypertalk: %s error: %s", kind, MCStringGetCString(t_err));
+		MCValueRelease(t_err);
+	}
+	uint16 line = 0, pos = 0;
+	err->geterrorloc(line, pos);
+	hcPrintSourceLine(scriptText, line, pos, kind);
+}
+
+void hcLogLastError(const char *scriptText, const char *what, MCExecContext &ctxt) {
+	warning("osmo hypertalk: %s failed, stat=%d", what, (int)ctxt.GetExecStat());
+	hcPrintErrorBuffer(scriptText, MCperror, "parse");
+	hcPrintErrorBuffer(scriptText, MCeerror, "exec");
+}
+
+} // namespace
 
 bool hcRunHyperTalkScript(const char *scriptText) {
 	hcEnsureHyperTalkInit();
@@ -67,18 +114,8 @@ bool hcRunHyperTalkScript(const char *scriptText) {
 	ctxt.doscript(ctxt, script, 1, 0);
 	bool ok = !ctxt.HasError();
 	debug("osmo hypertalk: stat=%d hasError=%d", (int)ctxt.GetExecStat(), (int)ctxt.HasError());
-	if (!ok) {
-		fprintf(stderr, "osmo hypertalk: script failed, stat=%d\n", (int)ctxt.GetExecStat());
-		MCStringRef t_err = nullptr;
-		if (MCperror && MCperror->copyasstringref(t_err) && t_err) {
-			fprintf(stderr, "osmo hypertalk: parse error: %s\n", MCStringGetCString(t_err));
-			MCValueRelease(t_err);
-		}
-		if (MCeerror && MCeerror->copyasstringref(t_err) && t_err) {
-			fprintf(stderr, "osmo hypertalk: exec error: %s\n", MCStringGetCString(t_err));
-			MCValueRelease(t_err);
-		}
-	}
+	if (!ok)
+		hcLogLastError(scriptText, "script", ctxt);
 	MCValueRelease(script);
 	return ok;
 }
@@ -102,18 +139,6 @@ bool hcGetGlobalString(const char *name, Common::String &value) {
 
 namespace {
 
-void hcLogLastError(const char *what, MCExecContext &ctxt) {
-	fprintf(stderr, "osmo hypertalk: %s failed, stat=%d\n", what, (int)ctxt.GetExecStat());
-	MCStringRef t_err = nullptr;
-	if (MCperror && MCperror->copyasstringref(t_err) && t_err) {
-		fprintf(stderr, "osmo hypertalk: parse error: %s\n", MCStringGetCString(t_err));
-		MCValueRelease(t_err);
-	}
-	if (MCeerror && MCeerror->copyasstringref(t_err) && t_err) {
-		fprintf(stderr, "osmo hypertalk: exec error: %s\n", MCStringGetCString(t_err));
-		MCValueRelease(t_err);
-	}
-}
 
 // Handler lists parsed from script text, cached by script pointer
 // (stack-owned script strings and literals are stable). Lists are
@@ -136,13 +161,8 @@ MCHandlerlist *hcHandlerListForScript(const char *scriptText) {
 	// A null object is explicit inert execution in MCHandlerlist::parse.
 	Parse_stat stat = handlerList->parse(nullptr, script);
 	MCValueRelease(script);
-	if (stat != PS_NORMAL) {
-		MCStringRef t_err = nullptr;
-		if (MCperror && MCperror->copyasstringref(t_err) && t_err) {
-			fprintf(stderr, "osmo hypertalk: handler parse error: %s\n", MCStringGetCString(t_err));
-			MCValueRelease(t_err);
-		}
-	}
+	if (stat != PS_NORMAL)
+		hcPrintErrorBuffer(scriptText, MCperror, "handler parse");
 	s_handlerCache[scriptText] = handlerList;
 	return handlerList;
 }
@@ -176,7 +196,7 @@ bool hcRunHyperTalkHandler(const char *scriptText, const char *handlerName, bool
 	bool ok = !ctxt.HasError();
 	debug("osmo hypertalk: handler %s stat=%d hasError=%d", handlerName, (int)ctxt.GetExecStat(), (int)ctxt.HasError());
 	if (!ok)
-		hcLogLastError(handlerName, ctxt);
+		hcLogLastError(scriptText, handlerName, ctxt);
 	return ok;
 }
 

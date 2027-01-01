@@ -17,6 +17,9 @@ enum HcGoMode {
 	kHcGoThisCard,
 	kHcGoNextCard,
 	kHcGoPrevCard,
+	kHcGoBack,
+	kHcGoFirstCard,
+	kHcGoLastCard,
 };
 
 enum HcHiliteTargetKind {

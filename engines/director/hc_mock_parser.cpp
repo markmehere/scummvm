@@ -42,6 +42,7 @@
 #include "director/director.h" // g_director: _hcStacks lookup, showHCCard()
 #include "director/window.h" // stage window: playHCMovie()/stopHCMovie()
 #include "hc_actions.h" // hc_on_idle(), run by gotoShowCard()
+#include "hc_script_print.h"
 #include "hc_mock_parser.h"
 #include "hc_sound.h"
 #include "hc/hcnb.h"
@@ -148,53 +149,7 @@ bool extractHandler(const char *script, const char *name, Common::String &body) 
 	return inHandler; // unterminated handler: use what was collected
 }
 
-// Print a whole script to the debug console, re-indented two spaces
-// per level (block openers as in the dump's writeIndentedScript(),
-// whose copy is file-local there and writes to FILE*, so this is a
-// second copy; the dump one dies with the dump files).
-void debugPrintScript(const char *label, const char *script) {
-	if (!script || !*script)
-		return;
-	Common::String out;
-	int level = 0;
-	const char *p = script;
-	while (*p) {
-		const char *start = p;
-		while (*p && *p != '\n' && *p != '\r')
-			++p;
-		const char *end = p;
-		if (*p == '\r' && p[1] == '\n')
-			p += 2;
-		else if (*p)
-			++p;
-		while (start < end && isspace((unsigned char)*start))
-			++start;
-		while (end > start && isspace((unsigned char)end[-1]))
-			--end;
-		if (start == end) {
-			out += '\n';
-			continue;
-		}
-		const char *w1s, *w1e;
-		firstWord(start, &w1s, &w1e);
-		const bool isEnd = wordEquals(w1s, w1e, "end");
-		const bool isElse = wordEquals(w1s, w1e, "else");
-		if ((isEnd || isElse) && level > 0)
-			--level;
-		for (int i = 0; i < level; ++i)
-			out += "  ";
-		out += Common::String(start, (uint32)(end - start));
-		out += '\n';
-		if (isElse)
-			++level;
-		else if (wordEquals(w1s, w1e, "on") ||
-		         (wordEquals(w1s, w1e, "if") && lastWordIsThen(start, end)) ||
-		         wordEquals(w1s, w1e, "repeat") || wordEquals(w1s, w1e, "while") ||
-		         wordEquals(w1s, w1e, "try"))
-			++level;
-	}
-	debug("osmo hc script (%s):\n%s", label, out.c_str());
-}
+// debugPrintScript moved to hc_script_print.cpp (shared formatter).
 
 // Read one token at *p (skipping spaces/tabs): a quoted string ("" inside
 // is an escaped quote, as in HyperTalk) or a bare token of letters,
@@ -972,7 +927,7 @@ bool hc_mock_run_handler(MCHcstak *stack, MCHccard *card, const char *script, co
 	if (!extractHandler(script, handler, body))
 		return false;
 	debug("osmo hc: %s on %s (card %u)", label, handler, card ? card->id : 0);
-	debugPrintScript(label, script); // full owner script, indented (debug burst aid)
+	hc_debug_print_script(label, script); // full owner script, indented (debug burst aid)
 	Common::String sourceDesc = Common::String::format("%s on%s", label, handler);
 	return mockRunScript(stack, card, body, sourceDesc.c_str(), clickPos);
 }

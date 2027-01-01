@@ -102,6 +102,46 @@ public:
 		TS_ASSERT_EQUALS(_sink.gos[1].stackName, Common::String("CO.1"));
 	}
 
+	void test_goSyntaxMatrix() {
+		// Every form HyperCard accepts for the same destinations.
+		struct GoCase {
+			const char *script;
+			Director::HcGoMode mode;
+			int32_t cardId;
+			const char *stackName;
+		};
+		const GoCase cases[] = {
+			{"go to card id 1283 from stack \"CO.2\"", Director::kHcGoCardId, 1283, "CO.2"},
+			{"go card id 1283 of stack \"CO.2\"", Director::kHcGoCardId, 1283, "CO.2"},
+			{"go card id 1283", Director::kHcGoCardId, 1283, ""},
+			{"go to card id 1283", Director::kHcGoCardId, 1283, ""},
+			{"go to card id 1283 in stack \"CO.2\"", Director::kHcGoCardId, 1283, "CO.2"},
+			{"go to card id 1283 of stack \"CO.2\"", Director::kHcGoCardId, 1283, "CO.2"},
+			{"go cd id 1283 of stack \"CO.2\"", Director::kHcGoCardId, 1283, "CO.2"},
+			{"go to cd id 1283 of stack \"CO.2\"", Director::kHcGoCardId, 1283, "CO.2"},
+			{"go next", Director::kHcGoNextCard, 0, ""},
+			{"go to next card", Director::kHcGoNextCard, 0, ""},
+			{"go prev", Director::kHcGoPrevCard, 0, ""},
+			{"go previous", Director::kHcGoPrevCard, 0, ""},
+			{"go to previous card", Director::kHcGoPrevCard, 0, ""},
+			{"go back", Director::kHcGoBack, 0, ""},
+			{"go backward", Director::kHcGoBack, 0, ""},
+			{"go first", Director::kHcGoFirstCard, 0, ""},
+			{"go last", Director::kHcGoLastCard, 0, ""},
+		};
+		for (uint i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+			_sink.reset();
+			// On failure hcRunHyperTalkScript prints the script and error to stderr.
+			TS_ASSERT(Director::hcRunHyperTalkScript(cases[i].script));
+			TS_ASSERT_EQUALS(_sink.gos.size(), 1u);
+			if (_sink.gos.size() != 1)
+				continue;
+			TS_ASSERT_EQUALS(_sink.gos[0].mode, cases[i].mode);
+			TS_ASSERT_EQUALS(_sink.gos[0].cardId, cases[i].cardId);
+			TS_ASSERT_EQUALS(_sink.gos[0].stackName, Common::String(cases[i].stackName));
+		}
+	}
+
 	void test_goThisCard() {
 		TS_ASSERT(Director::hcRunHyperTalkScript("go to this card"));
 		TS_ASSERT_EQUALS(_sink.gos.size(), 1u);

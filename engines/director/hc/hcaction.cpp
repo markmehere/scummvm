@@ -130,26 +130,41 @@ Parse_stat MCGo::parse(MCScriptPoint &sp) {
 	thisstack = True;
 
 	Symbol_type type;
-	if (sp.next(type) != PS_NORMAL || !sp.token_is_cstring("to")) {
-		MCperror->add(PE_GO_NODEST, sp);
-		return PS_ERROR;
-	}
+	// HyperTalk allows the "to" to be dropped (go card id 1283,
+	// go next, go back), so consume it only when present.
 	if (sp.next(type) != PS_NORMAL) {
 		MCperror->add(PE_GO_NODEST, sp);
 		return PS_ERROR;
 	}
-
-	if (sp.token_is_cstring("this") || sp.token_is_cstring("next") ||
-	    sp.token_is_cstring("prev") || sp.token_is_cstring("previous")) {
-		direction = sp.token_is_cstring("this") ? CT_THIS :
-		            (sp.token_is_cstring("next") ? CT_NEXT : CT_PREV);
-		if (sp.next(type) != PS_NORMAL || !sp.token_is_cstring("card")) {
-			MCperror->add(PE_GO_BADCHUNKTYPE, sp);
+	if (sp.token_is_cstring("to")) {
+		if (sp.next(type) != PS_NORMAL) {
+			MCperror->add(PE_GO_NODEST, sp);
 			return PS_ERROR;
 		}
+	}
+
+	// Directional destinations, with or without a trailing "card".
+	Chunk_term t_direction = CT_UNDEFINED;
+	if (sp.token_is_cstring("this"))
+		t_direction = CT_THIS;
+	else if (sp.token_is_cstring("next"))
+		t_direction = CT_NEXT;
+	else if (sp.token_is_cstring("prev") || sp.token_is_cstring("previous"))
+		t_direction = CT_PREV;
+	else if (sp.token_is_cstring("back") || sp.token_is_cstring("backward"))
+		t_direction = CT_BACKWARD;
+	else if (sp.token_is_cstring("first"))
+		t_direction = CT_FIRST;
+	else if (sp.token_is_cstring("last"))
+		t_direction = CT_LAST;
+	if (t_direction != CT_UNDEFINED) {
+		direction = t_direction;
+		if (sp.next(type) == PS_NORMAL && !sp.token_is_cstring("card"))
+			sp.backup();
 		return PS_NORMAL;
 	}
-	if (!sp.token_is_cstring("card")) {
+	// "cd" is HyperCard's abbreviation of "card".
+	if (!sp.token_is_cstring("card") && !sp.token_is_cstring("cd")) {
 		MCperror->add(PE_GO_BADCHUNKTYPE, sp);
 		return PS_ERROR;
 	}
@@ -175,9 +190,9 @@ Parse_stat MCGo::parse(MCScriptPoint &sp) {
 		card->ptype = CT_EXPRESSION;
 	}
 
-	// Optional "of stack <expr>" / "in stack <expr>".
+	// Optional "of stack <expr>" / "in stack <expr>" / "from stack <expr>".
 	if (sp.next(type) == PS_NORMAL) {
-		if (sp.token_is_cstring("of") || sp.token_is_cstring("in")) {
+		if (sp.token_is_cstring("of") || sp.token_is_cstring("in") || sp.token_is_cstring("from")) {
 			thisstack = False;
 			if (sp.next(type) != PS_NORMAL || !sp.token_is_cstring("stack")) {
 				MCperror->add(PE_GO_BADCHUNKTYPE, sp);
@@ -208,12 +223,21 @@ void MCGo::exec_ctxt(MCExecContext &ctxt) {
 	Common::String t_cardName;
 	Common::String t_stackName;
 
-	if (direction == CT_THIS)
+	// A card destination wins: MCGo's default direction is
+	// CT_BACKWARD, set only meaningfully by the directional forms
+	// (which leave card null).
+	if (card == nullptr && direction == CT_THIS)
 		t_mode = Director::kHcGoThisCard;
-	else if (direction == CT_NEXT)
+	else if (card == nullptr && direction == CT_NEXT)
 		t_mode = Director::kHcGoNextCard;
-	else if (direction == CT_PREV)
+	else if (card == nullptr && direction == CT_PREV)
 		t_mode = Director::kHcGoPrevCard;
+	else if (card == nullptr && direction == CT_BACKWARD)
+		t_mode = Director::kHcGoBack;
+	else if (card == nullptr && direction == CT_FIRST)
+		t_mode = Director::kHcGoFirstCard;
+	else if (card == nullptr && direction == CT_LAST)
+		t_mode = Director::kHcGoLastCard;
 	else if (card != nullptr) {
 		if (card->ptype == CT_ID) {
 			double t_id = 0;
