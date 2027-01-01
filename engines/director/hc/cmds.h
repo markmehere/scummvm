@@ -38,14 +38,14 @@ class MCAssertCmd: public MCStatement
 {
 	Assert_type m_type;
 	MCExpression *m_expr;
-	
+
 public:
 	MCAssertCmd(void)
 	{
 		m_type = ASSERT_TYPE_NONE;
 		m_expr = nil;
 	}
-	
+
 	virtual ~MCAssertCmd(void);
 	virtual Parse_stat parse(MCScriptPoint& sp);
 	virtual void exec_ctxt(MCExecContext& ctxt);
@@ -277,7 +277,7 @@ public:
 		expires = NULL;
 		is_secure = false;
 		is_httponly = false;
-		
+
 		// MW-2012-02-23: [[ UnicodePut ]] Assume non-unicode to begin with.
 		is_unicode = false;
 	}
@@ -822,12 +822,12 @@ class MCReplace : public MCStatement
 		kReplaceStyles,
 		kPreserveStyles,
 	};
-	
+
 	MCExpression *pattern;
 	MCExpression *replacement;
 	MCChunk *container;
 	Mode mode;
-	
+
 public:
 	MCReplace()
 	{
@@ -1020,7 +1020,7 @@ public:
         container_count = 0;
 	}
 	~MCDispatchCmd(void);
-	
+
 	virtual Parse_stat parse(MCScriptPoint& sp);
     virtual void exec_ctxt(MCExecContext &ctxt);
 };
@@ -1032,7 +1032,7 @@ class MCLogCmd: public MCStatement
     {
         unsigned container_count : 16;
     };
-    
+
 public:
     MCLogCmd(void)
     {
@@ -1040,7 +1040,7 @@ public:
         container_count = 0;
     }
     ~MCLogCmd(void);
-    
+
     virtual Parse_stat parse(MCScriptPoint& sp);
     virtual void exec_ctxt(MCExecContext &ctxt);
 };
@@ -1153,11 +1153,6 @@ class MCMM : public MCStatement
 	MCExpression *tempo;
 	MCExpression *loc;
 	MCExpression *options;
-	// PoC: HyperCard play notes, one expression per note term
-	// (evaluated and joined with spaces in exec) -- the reference
-	// MCMM in cmdse.cpp is not imported, see hc/hcplay.cpp.
-	MCExpression **m_notes;
-	uint32 m_note_count;
 	MCChunk *stack;
 	bool audio;
 	bool video;
@@ -1178,8 +1173,6 @@ public:
 	MCMM()
 	{
 		clip = hcclip = tempo = loc = options = NULL;
-		m_notes = NULL;
-		m_note_count = 0;
 		stack = NULL;
 		stop = looping = audio = video = player = pause = resume
 		                                 = stepforward = stepback = image = image_file = False;
@@ -1198,6 +1191,21 @@ public:
 	{
 		prepare = False;
 	}
+};
+
+// PoC: HyperCard playMovie (trimmed implementation in hc/hcaction.cpp).
+// The comma-separated terms after the verb, in order, as written:
+// an optional movie name followed by option words and their
+// arguments (movietempo, 10 / movierange, 1, 32 / ...).
+class MCPlayMovie : public MCStatement
+{
+	MCExpression **m_args;
+	uint32 m_argcount;
+public:
+	MCPlayMovie() : m_args(NULL), m_argcount(0) {}
+	virtual ~MCPlayMovie();
+	virtual Parse_stat parse(MCScriptPoint &);
+	virtual void exec_ctxt(MCExecContext &);
 };
 
 class MCPrepare : public MCMM
@@ -1514,7 +1522,7 @@ class MCOpen : public MCStatement
 	// MW-2010-05-09: Indicates that the process should be opened with elevated
 	//   (admin) permissions
 	bool elevated : 1;
-	
+
 	// MM-2014-06-13: [[ Bug 12567 ]] Added new "open socket <socket> with verification for <host>" variant.
 	MCExpression *verifyhostname;
     MCAutoPointer<MCExpression> fromaddress;
@@ -1531,7 +1539,7 @@ public:
 		secureverify = True;
 		destination = nil;
 		elevated = False;
-        textmode = True;		
+        textmode = True;
 		verifyhostname = NULL;
 	}
 	virtual ~MCOpen();
@@ -1746,14 +1754,14 @@ public:
         kOpDifference,
         kOpSymmetricDifference
     };
-    
+
 private:
 	MCAutoPointer<MCVarref> destvar;
     MCAutoPointer<MCExpression> destexpr;
 	MCAutoPointer<MCExpression> source;
     Op op = kOpNone;
     bool is_into = false;
-    
+
 public:
     MCSetOp(Op p_op)
         : op(p_op)
@@ -1789,7 +1797,7 @@ class MCGo : public MCStatement
 	bool marked;
 	MCInterfaceExecGoVisibility visibility_type;
 	bool thisstack;
-	
+
 	MCChunk *widget;
 	Chunk_term direction;
 public:
@@ -1933,7 +1941,7 @@ public:
 		parent = NULL;
 		thisstack = False;
 		aligned = NULL;
-		
+
 		widget = nil;
 		properties = nil;
 	}
@@ -2066,7 +2074,7 @@ public:
 		is_require = p_is_require;
 		filename = NULL;
 	}
-	
+
 	virtual ~MCInclude(void);
 	virtual Parse_stat parse(MCScriptPoint& sp);
 	virtual void exec_ctxt(MCExecContext& ctxt);
@@ -2083,7 +2091,7 @@ public:
 	{
 		data = nil;
 	}
-	
+
 	virtual ~MCEcho(void);
 	virtual Parse_stat parse(MCScriptPoint& sp);
 	virtual void exec_ctxt(MCExecContext& ctxt);
@@ -2117,13 +2125,13 @@ public:
         m_relative_object = nil;
         m_id_or_name  = nil;
     }
-	
+
     virtual ~MCResolveImage(void);
-    
+
     virtual Parse_stat parse(MCScriptPoint &p_sp);
-    
+
     virtual void exec_ctxt(MCExecContext &ctxt);
-    
+
 private:
     MCChunk *m_relative_object;
     MCExpression *m_id_or_name;
@@ -2141,15 +2149,15 @@ public:
 		m_verify_host_name = NULL;
 		secureverify = True;
 	}
-	
+
 	virtual ~MCSecure();
 	virtual Parse_stat parse(MCScriptPoint &);
 	virtual void exec_ctxt(MCExecContext&);
-	
+
 private:
 	MCExpression *m_sock_name;
 	bool secureverify : 1;
-	
+
 	// MM-2014-06-13: [[ Bug 12567 ]] Added new host name variant for use with verification.
 	MCExpression *m_verify_host_name;
 };

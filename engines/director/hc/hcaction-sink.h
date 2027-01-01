@@ -30,11 +30,42 @@ enum HcHiliteTargetKind {
 	kHcHiliteCardButtonId,
 };
 
+// One HyperCard playMovie command, options already interpreted by
+// the statement layer (preload resolution and the Lamp exception
+// included). rangeEnd -1 means "to the end" (HyperCard's `r`).
+struct HcPlayMovieRequest {
+	Common::String movie;
+	bool centreAtClick;
+	bool hasLocation;
+	int32_t locX;
+	int32_t locY;
+	bool preloadOnly;
+	bool stopMovie;
+	bool persistAfterFinish;
+	bool noClear;
+	bool noSound;
+	bool loop;
+	bool background;
+	bool clickBlocking;
+	bool hasTempo;
+	double tempo;
+	bool hasRange;
+	int32_t rangeStart;
+	int32_t rangeEnd;
+
+	HcPlayMovieRequest() : centreAtClick(false), hasLocation(false), locX(0), locY(0),
+	                       preloadOnly(false), stopMovie(false), persistAfterFinish(false),
+	                       noClear(false), noSound(false), loop(false), background(false),
+	                       clickBlocking(false), hasTempo(false), tempo(0),
+	                       hasRange(false), rangeStart(0), rangeEnd(-1) {}
+};
+
 class HcActionSink {
 public:
 	virtual ~HcActionSink() {}
 	// stackName empty = current stack. False = destination not found.
 	virtual bool goToCard(HcGoMode mode, const Common::String &stackName, int32_t cardId, const Common::String &cardName) = 0;
+	virtual bool playMovie(const HcPlayMovieRequest &request) = 0;
 	virtual void visualEffect(const Common::String &effect) = 0;
 	virtual void setCursor(const Common::String &cursor) = 0;
 	virtual void setLockMessages(bool lock) = 0;

@@ -2161,6 +2161,8 @@ enum Statements {
     S_PASTE,
     S_PLACE,
     S_PLAY,
+    // PoC: HyperCard playMovie (not a LiveCode statement)
+    S_PLAYMOVIE,
     S_POP,
     S_POPUP,
     S_POST,

@@ -398,6 +398,7 @@ const LT command_table[] =
         {"paste", TT_STATEMENT, S_PASTE},
         {"place", TT_STATEMENT, S_PLACE},
         {"play", TT_STATEMENT, S_PLAY},
+        {"playmovie", TT_STATEMENT, S_PLAYMOVIE},
         {"pop", TT_STATEMENT, S_POP},
         {"popup", TT_STATEMENT, S_POPUP},
         {"post", TT_STATEMENT, S_POST},

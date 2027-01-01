@@ -5,6 +5,8 @@
 #include "engines/director/hc_exec.h"
 #include "engines/director/hc/hcaction-sink.h"
 #include "engines/director/hc/hcplay-sink.h"
+#include "engines/director/hc/globals-core.h"
+#include "engines/director/hc/mcerror.h"
 
 /**
  * Test suite for the HyperTalk action statements (go, visual,
@@ -27,6 +29,7 @@ class HyperTalkActionsTestSuite : public CxxTest::TestSuite {
 		};
 
 		Common::Array<GoCall> gos;
+		Common::Array<Director::HcPlayMovieRequest> movies;
 		Common::Array<Common::String> visuals;
 		Common::Array<HiliteCall> hilites;
 		Common::String cursor;
@@ -38,6 +41,7 @@ class HyperTalkActionsTestSuite : public CxxTest::TestSuite {
 			idleScript = nullptr;
 			goReturn = true;
 			gos.clear();
+			movies.clear();
 			visuals.clear();
 			hilites.clear();
 			cursor.clear();
@@ -63,6 +67,11 @@ class HyperTalkActionsTestSuite : public CxxTest::TestSuite {
 				goReturn = saved;
 			}
 			return goReturn;
+		}
+
+		bool playMovie(const Director::HcPlayMovieRequest &request) override {
+			movies.push_back(request);
+			return true;
 		}
 
 		void visualEffect(const Common::String &effect) override {
@@ -150,6 +159,14 @@ public:
 		Common::String out;
 		TS_ASSERT(Director::hcGetGlobalString("OUT", out));
 		TS_ASSERT_EQUALS(out, Common::String("other"));
+
+		// The inner idle error must not leak into the shared error
+		// buffer: a later outer failure would otherwise be
+		// misattributed to the idle script's error and line.
+		MCStringRef t_err = nullptr;
+		Common::String t_eerr;
+		if (MCeerror && MCeerror->copyasstringref(t_err) && t_err) { t_eerr = MCStringGetCString(t_err); MCValueRelease(t_err); }
+		TS_ASSERT_EQUALS(t_eerr, Common::String(""));
 	}
 
 	void test_carrotsMouseUp() {
@@ -239,6 +256,96 @@ public:
 		TS_ASSERT(Director::hcRunHyperTalkScript("go to this card"));
 		TS_ASSERT_EQUALS(_sink.gos.size(), 1u);
 		TS_ASSERT_EQUALS(_sink.gos[0].mode, Director::kHcGoThisCard);
+	}
+
+	void test_playMovieSimple() {
+		TS_ASSERT(Director::hcRunHyperTalkScript("playMovie \"Dice\", movienoclear"));
+		TS_ASSERT_EQUALS(_sink.movies.size(), 1u);
+		TS_ASSERT_EQUALS(_sink.movies[0].movie, Common::String("Dice"));
+		TS_ASSERT(_sink.movies[0].noClear);
+		TS_ASSERT(!_sink.movies[0].preloadOnly);
+	}
+
+	void test_playMoviePreloadThenPlay() {
+		TS_ASSERT(Director::hcRunHyperTalkScript("playMovie \"Dice\", moviepreload"));
+		TS_ASSERT_EQUALS(_sink.movies.size(), 1u);
+		TS_ASSERT(_sink.movies[0].preloadOnly);
+		TS_ASSERT_EQUALS(_sink.movies[0].movie, Common::String("Dice"));
+
+		// A later, nameless playMovie uses the preloaded name, even
+		// from a different script run (preload is not immediate-only).
+		TS_ASSERT(Director::hcRunHyperTalkScript("playMovie movienoclear, movienoupdate, movietempo, 10"));
+		TS_ASSERT_EQUALS(_sink.movies.size(), 2u);
+		TS_ASSERT_EQUALS(_sink.movies[1].movie, Common::String("Dice"));
+		TS_ASSERT(_sink.movies[1].persistAfterFinish);
+		TS_ASSERT(_sink.movies[1].hasTempo);
+		TS_ASSERT_EQUALS(_sink.movies[1].tempo, 10.0);
+	}
+
+	void test_playMovieTempoAndRange() {
+		TS_ASSERT(Director::hcRunHyperTalkScript("playMovie \"osmoscope\", movienoclear, movienoupdate, movietempo, 12, movierange, 5, 8"));
+		TS_ASSERT_EQUALS(_sink.movies.size(), 1u);
+		const Director::HcPlayMovieRequest &req = _sink.movies[0];
+		TS_ASSERT_EQUALS(req.movie, Common::String("osmoscope"));
+		TS_ASSERT(req.hasTempo);
+		TS_ASSERT_EQUALS(req.tempo, 12.0);
+		TS_ASSERT(req.hasRange);
+		TS_ASSERT_EQUALS(req.rangeStart, 5);
+		TS_ASSERT_EQUALS(req.rangeEnd, 8);
+		TS_ASSERT(req.persistAfterFinish);
+	}
+
+	void test_playMovieLocationAndSoundOptions() {
+		const char *scriptText = "global X, Y\n"
+			"put 40 into X\n"
+			"put 49 into Y\n"
+			"playMovie \"tinyship\", movienoclear, movierange, 78, 121, movienosound\n"
+			"playMovie movienoclear, movienoUpdate, movierange, 2, r, movielocation, x - 5, 49";
+		TS_ASSERT(Director::hcRunHyperTalkScript(scriptText));
+		TS_ASSERT(_sink.movies.size() >= 1u);
+		TS_ASSERT_EQUALS(_sink.movies[0].movie, Common::String("tinyship"));
+		TS_ASSERT(_sink.movies[0].noSound);
+		TS_ASSERT_EQUALS(_sink.movies[0].rangeStart, 78);
+		TS_ASSERT_EQUALS(_sink.movies[0].rangeEnd, 121);
+	}
+
+	void test_playMovieLocationWithPreload() {
+		const char *scriptText = "global x, y\n"
+			"put 40 into x\n"
+			"put 49 into y\n"
+			"playMovie \"locmovie\", moviepreload\n"
+			"playMovie movienoclear, movienoUpdate, movierange, 2, r, movielocation, x - 5, 49, moviebackground";
+		TS_ASSERT(Director::hcRunHyperTalkScript(scriptText));
+		TS_ASSERT_EQUALS(_sink.movies.size(), 2u);
+		const Director::HcPlayMovieRequest &req = _sink.movies[1];
+		TS_ASSERT_EQUALS(req.movie, Common::String("locmovie"));
+		TS_ASSERT(req.hasRange);
+		TS_ASSERT_EQUALS(req.rangeStart, 2);
+		TS_ASSERT_EQUALS(req.rangeEnd, -1);
+		TS_ASSERT(req.hasLocation);
+		TS_ASSERT_EQUALS(req.locX, 35);
+		TS_ASSERT_EQUALS(req.locY, 49);
+		TS_ASSERT(req.background);
+	}
+
+	void test_playMovieLampAndStop() {
+		TS_ASSERT(Director::hcRunHyperTalkScript("playMovie \"Lamp\", movienoclear"));
+		TS_ASSERT_EQUALS(_sink.movies.size(), 1u);
+		TS_ASSERT(!_sink.movies[0].noClear); // the Lamp exception
+
+		TS_ASSERT(Director::hcRunHyperTalkScript("playMovie movieclose"));
+		TS_ASSERT_EQUALS(_sink.movies.size(), 2u);
+		TS_ASSERT(_sink.movies[1].stopMovie);
+	}
+
+	void test_playMovieClickBlocking() {
+		const char *scriptText = "playMovie \"clickmovie\", moviepreload\n"
+			"playMovie movienoclear, movieclick, movierange, 1, 6";
+		TS_ASSERT(Director::hcRunHyperTalkScript(scriptText));
+		TS_ASSERT_EQUALS(_sink.movies.size(), 2u);
+		TS_ASSERT(_sink.movies[1].clickBlocking);
+		TS_ASSERT_EQUALS(_sink.movies[1].movie, Common::String("clickmovie"));
+		TS_ASSERT_EQUALS(_sink.movies[1].rangeEnd, 6);
 	}
 
 	void test_visual() {

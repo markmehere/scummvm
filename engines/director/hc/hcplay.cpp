@@ -284,8 +284,9 @@ void MCMultimediaExecPlayAudioClip(MCExecContext &ctxt, MCStack *p_target, int p
 	t_request.notes = t_notes;
 	t_request.tempo = p_tempo;
 	if (!t_sink->enqueue(t_request)) {
-		warning("osmo hc play: enqueue of '%s' failed", t_clip.c_str());
-		ctxt.Throw();
+		// A missing sound must not abort the handler (mock parity):
+		// stacks routinely play sounds from not-yet-loaded stacks.
+		warning("osmo hc play: enqueue of '%s' failed, continuing", t_clip.c_str());
 	}
 }
 

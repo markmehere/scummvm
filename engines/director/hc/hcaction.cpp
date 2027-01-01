@@ -309,3 +309,165 @@ void MCVisualEffect::exec_ctxt(MCExecContext &ctxt) {
 	debug("osmo hc visual: %s", t_effect.c_str());
 	t_sink->visualEffect(t_effect);
 }
+
+////////////////////////////////////////////////////////////////////////////////
+// MCPlayMovie (trimmed)
+
+namespace {
+
+bool hcIsMovieOptionWord(const Common::String &text) {
+	static const char *const kOptions[] = {
+		"movienoclear", "movienoupdate", "moviepreload", "movieclose",
+		"moviestop", "movielocation", "movierange", "movietempo",
+		"movieloop", "movienosound", "moviebackground", "movieclick",
+	};
+	for (uint i = 0; i < sizeof(kOptions) / sizeof(kOptions[0]); ++i)
+		if (text.equalsIgnoreCase(kOptions[i]))
+			return true;
+	return false;
+}
+
+// The movie named by an earlier `playMovie ..., moviepreload`,
+// process-wide: preloads are routinely not followed by the play in
+// the same script block (1990s loading delays; harmless now).
+Common::String s_preloadedMovie;
+
+bool hcEvalPlayString(MCExecContext &ctxt, MCExpression *expr, Common::String &r_value) {
+	MCStringRef t_ref = nullptr;
+	if (!ctxt.EvalExprAsStringRef(expr, EE_PLAY_BADCLIP, t_ref))
+		return false;
+	const char *t_cstr = t_ref ? MCStringGetCString(t_ref) : nullptr;
+	r_value = t_cstr ? t_cstr : "";
+	MCValueRelease(t_ref);
+	return true;
+}
+
+} // namespace
+
+MCPlayMovie::~MCPlayMovie() {
+	for (uint32 i = 0; i < m_argcount; ++i)
+		delete m_args[i];
+	delete[] m_args;
+}
+
+Parse_stat MCPlayMovie::parse(MCScriptPoint &sp) {
+	initpoint(sp);
+	auto appendArg = [this](MCExpression *p_term) {
+		MCExpression **t_args = new (nothrow) MCExpression *[m_argcount + 1];
+		for (uint32 i = 0; i < m_argcount; ++i)
+			t_args[i] = m_args[i];
+		delete[] m_args;
+		m_args = t_args;
+		m_args[m_argcount++] = p_term;
+	};
+
+	Symbol_type type;
+	while (sp.next(type) == PS_NORMAL) {
+		if (sp.token_is_cstring(","))
+			continue;
+		Common::String t_text = hcTokenText(sp);
+		bool t_number = !t_text.empty() && t_text[0] >= '0' && t_text[0] <= '9';
+		MCExpression *t_term = nullptr;
+		if (hcIsMovieOptionWord(t_text) || t_number) {
+			t_term = hcMakeLiteralTerm(t_text);
+		} else {
+			sp.backup();
+			// items=false: commas separate playMovie terms, they are
+			// not part of the preceding expression.
+			if (sp.parseexp(False, False, &t_term) != PS_NORMAL) {
+				MCperror->add(PE_PLAY_BADCLIP, sp);
+				return PS_ERROR;
+			}
+		}
+		if (t_term == nullptr) {
+			MCperror->add(PE_PLAY_BADCLIP, sp);
+			return PS_ERROR;
+		}
+		appendArg(t_term);
+	}
+	return PS_NORMAL;
+}
+
+void MCPlayMovie::exec_ctxt(MCExecContext &ctxt) {
+	Director::HcActionSink *t_sink = Director::hcGetActionSink();
+	if (t_sink == nullptr) {
+		debug("osmo hc playmovie: no action sink installed");
+		ctxt.Throw();
+		return;
+	}
+
+	Common::Array<Common::String> t_vals;
+	for (uint32 i = 0; i < m_argcount; ++i) {
+		Common::String t_value;
+		if (!hcEvalPlayString(ctxt, m_args[i], t_value))
+			return;
+		t_vals.push_back(t_value);
+	}
+
+	Director::HcPlayMovieRequest t_req;
+	uint32 t_idx = 0;
+	if (!t_vals.empty() && !hcIsMovieOptionWord(t_vals[0]))
+		t_req.movie = t_vals[t_idx++];
+
+	for (; t_idx < t_vals.size(); ++t_idx) {
+		const Common::String &t_word = t_vals[t_idx];
+		if (t_word.equalsIgnoreCase("movienoclear"))
+			t_req.noClear = true;
+		else if (t_word.equalsIgnoreCase("movienoupdate"))
+			t_req.persistAfterFinish = true;
+		else if (t_word.equalsIgnoreCase("moviepreload"))
+			t_req.preloadOnly = true;
+		else if (t_word.equalsIgnoreCase("movieclose") || t_word.equalsIgnoreCase("moviestop"))
+			t_req.stopMovie = true;
+		else if (t_word.equalsIgnoreCase("movieloop"))
+			t_req.loop = true;
+		else if (t_word.equalsIgnoreCase("movienosound"))
+			t_req.noSound = true;
+		else if (t_word.equalsIgnoreCase("moviebackground"))
+			t_req.background = true;
+		else if (t_word.equalsIgnoreCase("movieclick"))
+			t_req.clickBlocking = true;
+		else if (t_word.equalsIgnoreCase("movielocation")) {
+			t_req.centreAtClick = true;
+			t_req.hasLocation = true;
+			if (t_idx + 1 < t_vals.size())
+				t_req.locX = atoi(t_vals[++t_idx].c_str());
+			if (t_idx + 1 < t_vals.size())
+				t_req.locY = atoi(t_vals[++t_idx].c_str());
+		} else if (t_word.equalsIgnoreCase("movietempo")) {
+			t_req.hasTempo = true;
+			if (t_idx + 1 < t_vals.size())
+				t_req.tempo = atof(t_vals[++t_idx].c_str());
+		} else if (t_word.equalsIgnoreCase("movierange")) {
+			t_req.hasRange = true;
+			if (t_idx + 1 < t_vals.size()) {
+				const Common::String &t_start = t_vals[++t_idx];
+				t_req.rangeStart = t_start.empty() ? 0 : atoi(t_start.c_str());
+			}
+			if (t_idx + 1 < t_vals.size()) {
+				const Common::String &t_end = t_vals[++t_idx];
+				// HyperCard's `r` (and an empty end) means to the end.
+				t_req.rangeEnd = (t_end.empty() || t_end.equalsIgnoreCase("r")) ? -1 : atoi(t_end.c_str());
+			}
+		}
+		// Stray terms are ignored, as in the mock parser.
+	}
+
+	if (!t_req.stopMovie) {
+		if (t_req.movie.empty())
+			t_req.movie = s_preloadedMovie;
+		if (t_req.movie.empty()) {
+			debug("osmo hc playmovie: no movie named and none preloaded, ignoring");
+			return;
+		}
+		// The Lamp exception (mock parity): a movie named exactly
+		// "Lamp" never gets movienoclear, even when specified.
+		if (t_req.movie == "Lamp")
+			t_req.noClear = false;
+		if (t_req.preloadOnly)
+			s_preloadedMovie = t_req.movie;
+	}
+
+	if (!t_sink->playMovie(t_req))
+		warning("osmo hc playmovie: '%s' could not play", t_req.movie.c_str());
+}

@@ -14,6 +14,7 @@
 #include "common/str.h"
 
 #include "director/director.h"
+#include "director/window.h"
 #include "hc_actions.h"
 #include "hc_exec.h"
 #include "hc_script_print.h"
@@ -166,6 +167,7 @@ public:
 	MCHcbutton *meButton = nullptr;
 	bool meIsBackground = false;
 	bool navigated = false;
+	Common::Point clickPos;
 	bool lockmessages = false;
 
 	bool goToCard(HcGoMode mode, const Common::String &stackName, int32_t cardId, const Common::String &cardName) override {
@@ -228,6 +230,39 @@ public:
 		hc_on_idle(targetStack, target);
 		--gotoDepth;
 		return true;
+	}
+
+	bool playMovie(const HcPlayMovieRequest &req) override {
+		Window *stage = g_director ? g_director->getStage() : nullptr;
+		if (req.stopMovie) {
+			if (stage)
+				stage->stopHCMovie();
+			return true;
+		}
+		if (req.preloadOnly) {
+			debug("osmo hc movie: preloading '%s' (movies are resident now, nothing to do)", req.movie.c_str());
+			return true;
+		}
+		if (!stage)
+			return false;
+		// Prepared in the request, not yet applied by the movie
+		// bridge (Window::playHCMovie has no tempo/range/loop/
+		// sound/blocking parameters yet).
+		if (req.background)
+			debug("osmo hc movie: moviebackground not applied yet");
+		if (req.hasTempo)
+			debug("osmo hc movie: movietempo %g not applied yet (score tempo used)", req.tempo);
+		if (req.hasRange)
+			debug("osmo hc movie: movierange %d,%d not applied yet", req.rangeStart, req.rangeEnd);
+		if (req.loop)
+			debug("osmo hc movie: movieloop not applied yet");
+		if (req.noSound)
+			debug("osmo hc movie: movienosound not applied yet");
+		if (req.clickBlocking)
+			debug("osmo hc movie: movieclick playing non-blocking for now");
+		Common::Point at = req.hasLocation ? Common::Point(req.locX, req.locY) : clickPos;
+		bool centre = req.hasLocation || req.centreAtClick;
+		return stage->playHCMovie(req.movie, centre, at, req.persistAfterFinish, req.noClear);
 	}
 
 	void visualEffect(const Common::String &effect) override {
@@ -317,13 +352,14 @@ bool scriptHasHandler(const char *script, const char *handler) {
 // when the handler navigated (a goto fired), which stops the
 // dispatch: no outer handler runs against the new card.
 bool runOxtHandler(MCHcstak *stack, MCHccard *card, const char *script, const char *handler,
-                   const char *label, MCHcbutton *meButton, bool meIsBackground) {
+                   const char *label, MCHcbutton *meButton, bool meIsBackground, const Common::Point &clickPos) {
 	if (!script || !*script)
 		return false;
 	s_actionSink.stack = stack;
 	s_actionSink.card = card;
 	s_actionSink.meButton = meButton;
 	s_actionSink.meIsBackground = meIsBackground;
+	s_actionSink.clickPos = clickPos;
 	s_actionSink.navigated = false;
 
 	// Like the mock parser did: show the script being executed,
@@ -340,7 +376,7 @@ bool runOxtHandler(MCHcstak *stack, MCHccard *card, const char *script, const ch
 }
 
 bool runOxtHandler(MCHcstak *stack, MCHccard *card, const char *script, const char *handler, const char *label) {
-	return runOxtHandler(stack, card, script, handler, label, nullptr, false);
+	return runOxtHandler(stack, card, script, handler, label, nullptr, false, Common::Point(0, 0));
 }
 
 } // End of anonymous namespace
@@ -362,7 +398,7 @@ void hc_on_mouse_down(MCHcstak *stack, MCHccard *card, const Common::Point &card
 	if (button) {
 		const char *btnName = button->name ? button->name : "(noname)";
 		debug("osmo hc: mouseDown on button '%s' (id %u) at %d,%d", btnName, button->id, cardPos.x, cardPos.y);
-		runOxtHandler(stack, card, button->script, "mouseDown", "button", button, fromBackground);
+		runOxtHandler(stack, card, button->script, "mouseDown", "button", button, fromBackground, cardPos);
 		return;
 	}
 	debug("osmo hc: mouseDown on card %u at %d,%d", card->id, cardPos.x, cardPos.y);
@@ -389,7 +425,7 @@ void hc_on_mouse_up(MCHcstak *stack, MCHccard *card, const Common::Point &cardPo
 	if (button) {
 		const char *btnName = button->name ? button->name : "(noname)";
 		debug("osmo hc: mouseUp on button '%s' (id %u) at %d,%d", btnName, button->id, cardPos.x, cardPos.y);
-		runOxtHandler(stack, card, button->script, "mouseUp", "button", button, fromBackground);
+		runOxtHandler(stack, card, button->script, "mouseUp", "button", button, fromBackground, cardPos);
 		return;
 	}
 	debug("osmo hc: mouseUp on card %u at %d,%d", card->id, cardPos.x, cardPos.y);

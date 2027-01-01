@@ -148,6 +148,28 @@ void hcClearErrors() {
 		MCeerror->clear();
 }
 
+// MCperror/MCeerror are process-global, and `go` runs nested idle
+// handlers while an outer handler is mid-flight. Snapshot/restore
+// around each run so a nested handler's errors (and its latched
+// `thrown` flag, which suppresses later adds) cannot poison or be
+// misattributed to the outer script.
+struct HcErrorSnapshot {
+	MCError perr;
+	MCError eerr;
+	void save() {
+		if (MCperror)
+			perr.copyfrom(*MCperror);
+		if (MCeerror)
+			eerr.copyfrom(*MCeerror);
+	}
+	void restore() {
+		if (MCperror)
+			MCperror->copyfrom(perr);
+		if (MCeerror)
+			MCeerror->copyfrom(eerr);
+	}
+};
+
 } // namespace
 
 bool hcRunHyperTalkScript(const char *scriptText) {
@@ -167,12 +189,15 @@ bool hcRunHyperTalkScript(const char *scriptText) {
 	if (!s_hcHandlerList)
 		s_hcHandlerList = new MCHandlerlist();
 	ctxt.SetHandlerList(s_hcHandlerList);
+	HcErrorSnapshot t_snapshot;
+	t_snapshot.save();
 	hcClearErrors();
 	ctxt.doscript(ctxt, script, 1, 0);
 	bool ok = !ctxt.HasError();
 	debug("osmo hypertalk: stat=%d hasError=%d", (int)ctxt.GetExecStat(), (int)ctxt.HasError());
 	if (!ok)
 		hcLogLastError(scriptText, "script", ctxt, 1);
+	t_snapshot.restore();
 	MCValueRelease(script);
 	return ok;
 }
@@ -235,19 +260,28 @@ bool hcRunHyperTalkHandler(const char *scriptText, const char *handlerName, bool
 		return false;
 	hcEnsureHyperTalkInit();
 
+	HcErrorSnapshot t_snapshot;
+	t_snapshot.save();
+
 	MCHandlerlist *handlerList = hcHandlerListForScript(scriptText);
-	if (!handlerList)
+	if (!handlerList) {
+		t_snapshot.restore();
 		return false;
+	}
 
 	MCAutoStringRef t_nameStr;
 	/* UNCHECKED */ MCStringCreateWithCString(handlerName, &t_nameStr);
 	MCNameRef t_name = MCNameLookupCaseless(*t_nameStr);
-	if (t_name == nil)
+	if (t_name == nil) {
+		t_snapshot.restore();
 		return false;
+	}
 
 	MCHandler *handler = nullptr;
-	if (handlerList->findhandler(HT_MESSAGE, t_name, handler) != ES_NORMAL || handler == nullptr)
+	if (handlerList->findhandler(HT_MESSAGE, t_name, handler) != ES_NORMAL || handler == nullptr) {
+		t_snapshot.restore();
 		return false;
+	}
 	found = true;
 
 	MCExecContext ctxt;
@@ -259,6 +293,7 @@ bool hcRunHyperTalkHandler(const char *scriptText, const char *handlerName, bool
 	debug("osmo hypertalk: handler %s stat=%d hasError=%d", handlerName, (int)ctxt.GetExecStat(), (int)ctxt.HasError());
 	if (!ok)
 		hcLogLastError(scriptText, handlerName, ctxt);
+	t_snapshot.restore();
 	return ok;
 }
 

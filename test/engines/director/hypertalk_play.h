@@ -15,21 +15,23 @@ class HyperTalkPlayTestSuite : public CxxTest::TestSuite {
 	struct FakePlaySink : Director::HcPlaySink {
 		Common::Array<Director::HcPlayRequest> requests;
 		int stopCount;
+		bool failEnqueue;
 		Common::String current;
 
-		FakePlaySink() : stopCount(0) {}
+		FakePlaySink() : stopCount(0), failEnqueue(false) {}
 
 		void reset() {
 			requests.clear();
 			stopCount = 0;
+			failEnqueue = false;
 			current.clear();
 		}
 
 		bool enqueue(const Director::HcPlayRequest &request) override {
 			requests.push_back(request);
-			if (current.empty())
+			if (!failEnqueue && current.empty())
 				current = request.sound;
-			return true;
+			return !failEnqueue;
 		}
 
 		void stop() override {
@@ -64,6 +66,19 @@ public:
 		TS_ASSERT_EQUALS(_sink.requests[1].sound, Common::String("alice"));
 		TS_ASSERT(_sink.requests[0].notes.empty());
 		TS_ASSERT_EQUALS(_sink.stopCount, 0);
+	}
+
+	void test_playMissingSoundContinues() {
+		// Sounds from not-yet-loaded stacks must not abort the handler.
+		_sink.failEnqueue = true;
+		const char *scriptText = "global MUSIC\n"
+			"play \"nosuchsound\"\n"
+			"put \"after\" into MUSIC";
+		TS_ASSERT(Director::hcRunHyperTalkScript(scriptText));
+
+		Common::String music;
+		TS_ASSERT(Director::hcGetGlobalString("MUSIC", music));
+		TS_ASSERT_EQUALS(music, Common::String("after"));
 	}
 
 	void test_playStop() {

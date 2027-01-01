@@ -93,6 +93,8 @@ MCStatement *MCN_new_statement(int16 which)
 	// PoC: HyperCard play (trimmed MCMM in hc/hcplay.cpp)
 	case S_PLAY:
 		return new MCPlay;
+	case S_PLAYMOVIE:
+		return new MCPlayMovie;
 	case S_QUIT:
 		return new MCQuit;
 	case S_REPEAT:
