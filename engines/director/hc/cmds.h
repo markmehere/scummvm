@@ -1153,6 +1153,11 @@ class MCMM : public MCStatement
 	MCExpression *tempo;
 	MCExpression *loc;
 	MCExpression *options;
+	// PoC: HyperCard play notes, one expression per note term
+	// (evaluated and joined with spaces in exec) -- the reference
+	// MCMM in cmdse.cpp is not imported, see hc/hcplay.cpp.
+	MCExpression **m_notes;
+	uint32 m_note_count;
 	MCChunk *stack;
 	bool audio;
 	bool video;
@@ -1173,6 +1178,8 @@ public:
 	MCMM()
 	{
 		clip = hcclip = tempo = loc = options = NULL;
+		m_notes = NULL;
+		m_note_count = 0;
 		stack = NULL;
 		stop = looping = audio = video = player = pause = resume
 		                                 = stepforward = stepback = image = image_file = False;

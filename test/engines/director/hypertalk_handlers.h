@@ -67,6 +67,28 @@ public:
 		TS_ASSERT_EQUALS(out, Common::String("other"));
 	}
 
+	void test_clickLoc() {
+		Director::hcSetClickLoc(123, 45);
+		const char *scriptText = "on mouseDown\n"
+			"  global H, V, OUT\n"
+			"  get the clickloc\n"
+			"  put item 1 of it into H\n"
+			"  put item 2 of it into V\n"
+			"  put the clickLoc into OUT\n"
+			"end mouseDown";
+		bool found = false;
+		TS_ASSERT(Director::hcRunHyperTalkHandler(scriptText, "mouseDown", found));
+		TS_ASSERT(found);
+
+		Common::String h, v, out;
+		TS_ASSERT(Director::hcGetGlobalString("H", h));
+		TS_ASSERT(Director::hcGetGlobalString("V", v));
+		TS_ASSERT(Director::hcGetGlobalString("OUT", out));
+		TS_ASSERT_EQUALS(h, Common::String("123"));
+		TS_ASSERT_EQUALS(v, Common::String("45"));
+		TS_ASSERT_EQUALS(out, Common::String("123,45"));
+	}
+
 	void test_handlerNotFound() {
 		const char *scriptText = "on mouseUp\n"
 			"  global MUSIC\n"

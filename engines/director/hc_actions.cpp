@@ -361,6 +361,9 @@ bool runOxtHandler(MCHcstak *stack, MCHccard *card, const char *script, const ch
 	s_actionSink.meIsBackground = meIsBackground;
 	s_actionSink.clickPos = clickPos;
 	s_actionSink.navigated = false;
+	if (Common::String(handler).equalsIgnoreCase("mouseDown") ||
+	    Common::String(handler).equalsIgnoreCase("mouseUp"))
+		hcSetClickLoc(clickPos.x, clickPos.y);
 
 	// Like the mock parser did: show the script being executed,
 	// re-indented so nested blocks are readable.

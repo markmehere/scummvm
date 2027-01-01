@@ -202,6 +202,10 @@ bool hcRunHyperTalkScript(const char *scriptText) {
 	return ok;
 }
 
+void hcSetClickLoc(int32_t x, int32_t y) {
+	MCSetClickLoc(x, y);
+}
+
 bool hcGetGlobalString(const char *name, Common::String &value) {
 	hcEnsureHyperTalkInit();
 
@@ -286,9 +290,14 @@ bool hcRunHyperTalkHandler(const char *scriptText, const char *handlerName, bool
 
 	MCExecContext ctxt;
 	ctxt.SetHandlerList(handlerList);
+	// Upstream dispatch sets the current handler before exec (the
+	// object layer does it there); without it GetIt()/handler-scoped
+	// lookups see no handler and `get` fails.
+	ctxt.SetHandler(handler);
 	if (MCeerror)
 		MCeerror->clear();
 	handler->exec(ctxt, nullptr);
+	ctxt.SetHandler(nullptr);
 	bool ok = !ctxt.HasError();
 	debug("osmo hypertalk: handler %s stat=%d hasError=%d", handlerName, (int)ctxt.GetExecStat(), (int)ctxt.HasError());
 	if (!ok)

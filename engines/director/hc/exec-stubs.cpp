@@ -506,13 +506,8 @@ void MCInterfaceEvalClickLine(MCExecContext& ctxt, MCStringRef& r_string)
 	ctxt.Throw();
 }
 
-void MCInterfaceEvalClickLoc(MCExecContext& ctxt, MCStringRef& r_string)
-{
-	debug("osmo hc stub: MCInterfaceEvalClickLoc");
-	(void)ctxt;
-	(void)r_string;
-	ctxt.Throw();
-}
+// MCInterfaceEvalClickLoc is implemented in exec-core.cpp
+// (backed by the dispatch click position, see MCSetClickLoc).
 
 void MCInterfaceEvalClickStack(MCExecContext& ctxt, MCStringRef& r_string)
 {

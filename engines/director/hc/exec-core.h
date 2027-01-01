@@ -669,6 +669,10 @@ private:
     bool m_sequencesaslists : 1;
 };
 
+// PoC: current mouse-click position for `the clickLoc`, set by
+// Director dispatch (hcSetClickLoc in hc_exec.cpp).
+void MCSetClickLoc(int32 p_x, int32 p_y);
+
 void MCExecTypeRelease(MCExecValue &self);
 void MCExecTypeCopy(const MCExecValue &self, MCExecValue &r_dest);
 bool MCExecTypeIsValueRef(MCExecValueType p_type);

@@ -2202,6 +2202,26 @@ void MCProperty::set(MCExecContext& ctxt, MCExecValue p_value)
 
 
 ////////////////////////////////////////////////////////////////////////////////
+// PoC: `the clickLoc` -- the position of the last mouseDown/Up,
+// recorded by Director dispatch via MCSetClickLoc. Formatted as
+// HyperCard's point string "x,y".
+static int32 s_clickLocX = 0;
+static int32 s_clickLocY = 0;
+
+void MCSetClickLoc(int32 p_x, int32 p_y)
+{
+	s_clickLocX = p_x;
+	s_clickLocY = p_y;
+}
+
+void MCInterfaceEvalClickLoc(MCExecContext& ctxt, MCStringRef& r_string)
+{
+	Common::String t_loc = Common::String::format("%d,%d", s_clickLocX, s_clickLocY);
+	if (!MCStringCreateWithCString(t_loc.c_str(), r_string))
+		ctxt.Throw();
+}
+
+////////////////////////////////////////////////////////////////////////////////
 // MCFunction parse: real implementations transplanted from funcs.cpp
 // (which as a whole needs the object graph). Needed for every
 // function form, including `the sound` (MCSound) used by play scripts.

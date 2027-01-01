@@ -24,6 +24,10 @@ bool hcGetGlobalString(const char *name, Common::String &value);
 // passes on); otherwise returns true when it ran without error.
 bool hcRunHyperTalkHandler(const char *scriptText, const char *handlerName, bool &found);
 
+// Record the position of the mouseDown/Up being dispatched, for
+// HyperTalk's `the clickLoc`.
+void hcSetClickLoc(int32_t x, int32_t y);
+
 } // namespace Director
 
 #endif
