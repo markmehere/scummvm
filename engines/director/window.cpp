@@ -899,6 +899,14 @@ void Window::compositeHCMovie(Graphics::ManagedSurface *blitTo) {
 	destRect.clip(blitTo->getBounds());
 	if (destRect.isEmpty())
 		return;
+	// Render as the overlay movie, not the host: bitmap palette
+	// handling (getDitherImg/isModified/createWidget) reads
+	// g_director->getCurrentMovie(), so compositing under the host
+	// dithers the overlay's bitmaps to the host's palette (ladder
+	// played corrupt unless ladder itself was the startup movie).
+	// stepHCMovie already swaps for score->step(); do the same here.
+	Movie *hostMovie = getCurrentMovie();
+	setCurrentMovie(_hcMovie);
 	// Channel 0 is the score's own frame channel; sprites start at 1.
 	for (uint i = 1; i < score->_channels.size(); ++i) {
 		Channel *orig = score->_channels[i];
@@ -926,6 +934,7 @@ void Window::compositeHCMovie(Graphics::ManagedSurface *blitTo) {
 		chan.replaceWidget();
 		inkBlitFrom(&chan, destRect, blitTo);
 	}
+	setCurrentMovie(hostMovie);
 	_window->markAllDirty();
 	_window->setContentDirty(true);
 }
