@@ -235,6 +235,7 @@ MODULE_OBJS = \
 	hc_script_print.o \
 	hc_mock_parser.o \
 	hc_sound.o \
+	hc_wait.o \
 	hc_render.o \
 	hc_stack_dump.o \
 	hc/hcnb.o \

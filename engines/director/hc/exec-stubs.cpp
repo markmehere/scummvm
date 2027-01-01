@@ -712,13 +712,9 @@ void MCInterfaceEvalMouseChunk(MCExecContext& ctxt, MCStringRef& r_result)
 	ctxt.Throw();
 }
 
-void MCInterfaceEvalMouseClick(MCExecContext& ctxt, bool& r_bool)
-{
-	debug("osmo hc stub: MCInterfaceEvalMouseClick");
-	(void)ctxt;
-	(void)r_bool;
-	ctxt.Throw();
-}
+// MCInterfaceEvalMouseClick and MCInterfaceEvalMouse are
+// implemented in exec-core.cpp (backed by the wait sink's
+// mouse-button state, see HCMouseButtonIsDown).
 
 void MCInterfaceEvalMouseColor(MCExecContext& ctxt, MCColor& r_color)
 {

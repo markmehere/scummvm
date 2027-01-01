@@ -154,7 +154,6 @@ bool drawBmap(MCHcbmap *bmap, Graphics::ManagedSurface *blitTo,
 		if (inRun)
 			blitTo->fillRect(Common::Rect(runStart, dstY, xEnd, dstY + 1), runColour);
 	}
-	debug("osmo hc render: bitmap %u (%ux%u) drawn", bmap->id, width, height);
 	return true;
 }
 
@@ -223,7 +222,6 @@ bool hc_render_card(MCHcstak *stack, MCHccard *card, Graphics::ManagedSurface *b
 	}
 #endif
 
-	debug("osmo hc render: card %u (bkgd %u, bmap %u) drawn=%d", card->id, card->bkgdid, card->bmapid, drawn);
 	return drawn;
 }
 

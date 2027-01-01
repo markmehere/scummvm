@@ -28,6 +28,10 @@ bool hcRunHyperTalkHandler(const char *scriptText, const char *handlerName, bool
 // HyperTalk's `the clickLoc`.
 void hcSetClickLoc(int32_t x, int32_t y);
 
+// Record the id of the card being dispatched to (and after a
+// mid-handler `go`), for `the short id of this card`.
+void hcSetCurrentCardId(int32_t id);
+
 } // namespace Director
 
 #endif

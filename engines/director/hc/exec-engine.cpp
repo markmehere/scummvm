@@ -842,29 +842,77 @@ void MCEngineExecRemoveScriptOfObjectFrom(MCExecContext& ctxt, MCObject *p_scrip
 	ctxt.Throw();
 }
 
+// PoC: restored from the reference exec.cpp (see taskeval.txt),
+// minus MCU_play() -- in the reference it advances the playing
+// audio clip; here the wait pump (hc_wait.cpp) advances the play
+// queue on every slice instead. MCscreen is MCUIDCMock, whose
+// wait() delegates to that pump and aborts when none is registered.
 void MCEngineExecWaitFor(MCExecContext& ctxt, double p_delay, int p_units, bool p_messages)
 {
-	(void)p_delay;
-	(void)p_units;
-	(void)p_messages;
-	debug("osmo hc stub: MCEngineExecWaitFor");
-	ctxt.Throw();
+	if (p_units == F_UNDEFINED)
+	{
+		if (MCscreen->wait(p_delay, p_messages, p_messages) || MCabortscript)
+			ctxt . LegacyThrow(EE_WAIT_ABORT);
+		return;
+	}
+
+	switch (p_units)
+	{
+	case F_MILLISECS:
+		p_delay /= 1000.0;
+		break;
+	case F_TICKS:
+		p_delay /= 60.0;
+		break;
+	default:
+		break;
+	}
+
+	if (MCscreen->wait(p_delay, p_messages, False))
+	{
+		ctxt . LegacyThrow(EE_WAIT_ABORT);
+		return;
+	}
 }
 
 void MCEngineExecWaitUntil(MCExecContext& ctxt, MCExpression *p_condition, bool p_messages)
 {
-	(void)p_condition;
-	(void)p_messages;
-	debug("osmo hc stub: MCEngineExecWaitUntil");
-	ctxt.Throw();
+	while(True)
+	{
+        bool t_stop;
+
+        if (!ctxt . EvalExprAsBool(p_condition, EE_WAIT_BADEXP, t_stop))
+            return;
+
+        if (t_stop == true)
+			return;
+
+		if (MCscreen->wait(WAIT_INTERVAL, p_messages, True))
+		{
+			ctxt . LegacyThrow(EE_WAIT_ABORT);
+			return;
+		}
+	}
 }
 
 void MCEngineExecWaitWhile(MCExecContext& ctxt, MCExpression *p_condition, bool p_messages)
 {
-	(void)p_condition;
-	(void)p_messages;
-	debug("osmo hc stub: MCEngineExecWaitWhile");
-	ctxt.Throw();
+	while(True)
+	{
+        bool t_continue;
+
+        if (!ctxt . EvalExprAsBool(p_condition, EE_WAIT_BADEXP, t_continue))
+            return;
+
+        if (t_continue == false)
+			return;
+
+		if (MCscreen->wait(WAIT_INTERVAL, p_messages, True))
+		{
+			ctxt . LegacyThrow(EE_WAIT_ABORT);
+			return;
+		}
+	}
 }
 
 void MCEngineExecDeleteVariable(MCExecContext& ctxt, MCVarref *p_target)

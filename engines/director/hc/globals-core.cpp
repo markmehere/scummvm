@@ -7,6 +7,7 @@
 #include "mcutility.h"
 #include "stackmock.h"
 #include "globals-core.h"
+#include "hcwait-sink.h" // PoC wait pump sink (see MCUIDCMock::wait below)
 
 IO_handle IO_stdin;
 IO_handle IO_stdout;
@@ -143,8 +144,23 @@ int X_close(void)
 	return 0;
 }
 
+// PoC wait pump: the registered Director-side sink (hc_wait.cpp
+// in the engine, a recording fake in tests) does the actual
+// sleeping/event-polling. No sink => abort (true), never spin.
+static Director::HcWaitSink *s_waitSink = nullptr;
+
+void Director::hcSetWaitSink(HcWaitSink *sink) {
+	s_waitSink = sink;
+}
+
+Director::HcWaitSink *Director::hcGetWaitSink() {
+	return s_waitSink;
+}
+
 Boolean MCUIDCMock::wait(real8 duration, Boolean dispatch, Boolean anyevent) {
-	return false;
+	if (!s_waitSink)
+		return true;
+	return s_waitSink->wait(duration, dispatch == True, anyevent == True) ? True : False;
 }
 
 Boolean MCUIDCMock::abortkey() {

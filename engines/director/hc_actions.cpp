@@ -20,6 +20,7 @@
 #include "hc_script_print.h"
 #include "hc/hcnb.h"
 #include "hc/hcaction-sink.h"
+#include "hc/hcwait-sink.h" // blocking playMovie pump slices below
 
 namespace Director {
 
@@ -225,6 +226,9 @@ public:
 		}
 		debug("osmo hc go: card id %u", target->id);
 		g_director->showHCCard(targetStack, target);
+		// A following `the short id of this card` in the same
+		// handler (or the new card's idle below) is the new card
+		hcSetCurrentCardId((int32_t)target->id);
 		navigated = true;
 		++gotoDepth;
 		hc_on_idle(targetStack, target);
@@ -247,9 +251,7 @@ public:
 			return false;
 		// Prepared in the request, not yet applied by the movie
 		// bridge (Window::playHCMovie has no tempo/range/loop/
-		// sound/blocking parameters yet).
-		if (req.background)
-			debug("osmo hc movie: moviebackground not applied yet");
+		// sound parameters yet); blocking is applied here below.
 		if (req.hasTempo)
 			debug("osmo hc movie: movietempo %g not applied yet (score tempo used)", req.tempo);
 		if (req.hasRange)
@@ -258,11 +260,44 @@ public:
 			debug("osmo hc movie: movieloop not applied yet");
 		if (req.noSound)
 			debug("osmo hc movie: movienosound not applied yet");
-		if (req.clickBlocking)
-			debug("osmo hc movie: movieclick playing non-blocking for now");
 		Common::Point at = req.hasLocation ? Common::Point(req.locX, req.locY) : clickPos;
 		bool centre = req.hasLocation || req.centreAtClick;
-		return stage->playHCMovie(req.movie, centre, at, req.persistAfterFinish, req.noClear);
+		if (!stage->playHCMovie(req.movie, centre, at, req.persistAfterFinish, req.noClear))
+			return false;
+
+		// HyperCard playMovie BLOCKS until the movie finishes --
+		// unlike the sound `play`, which is non-blocking and stays
+		// that way. Exceptions: `moviebackground` returns at once,
+		// and `movieclick` blocks only until the next click (a
+		// fresh press; a button already down at entry, e.g. from
+		// mouseDown, does not count). Pump in slices via the wait
+		// sink, which steps/presents the stage and polls input --
+		// clicks are consumed here, not dispatched to handlers.
+		if (req.background)
+			return true;
+		HcWaitSink *t_wait = hcGetWaitSink();
+		bool t_armed = !(t_wait && t_wait->mouseButtonDown());
+		while (stage->hcMovieIsPlaying()) {
+			if (!t_wait) { // no pump registered: step directly, still bounded by movie end
+				stage->step();
+				g_director->draw();
+				g_director->delayMillis(10);
+				continue;
+			}
+			if (t_wait->mouseButtonDown()) {
+				if (req.clickBlocking && t_armed) {
+					stage->stopHCMovie();
+					break;
+				}
+			} else {
+				t_armed = true;
+			}
+			if (t_wait->wait(0.01, false, false)) { // quit requested
+				stage->stopHCMovie();
+				return false;
+			}
+		}
+		return true;
 	}
 
 	void visualEffect(const Common::String &effect) override {
@@ -361,6 +396,8 @@ bool runOxtHandler(MCHcstak *stack, MCHccard *card, const char *script, const ch
 	s_actionSink.meIsBackground = meIsBackground;
 	s_actionSink.clickPos = clickPos;
 	s_actionSink.navigated = false;
+	// `the short id of this card` reads the dispatched card
+	hcSetCurrentCardId(card ? (int32_t)card->id : 0);
 	if (Common::String(handler).equalsIgnoreCase("mouseDown") ||
 	    Common::String(handler).equalsIgnoreCase("mouseUp"))
 		hcSetClickLoc(clickPos.x, clickPos.y);

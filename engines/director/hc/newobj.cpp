@@ -349,6 +349,8 @@ MCExpression *MCN_new_function(int16 which)
 		return new MCMinFunction;
 	case F_MONTH_NAMES:
 		return new MCMonthNames;
+	case F_MOUSE:
+		return new MCMouse; // PoC: parse/eval transplanted to exec-core.cpp
 	case F_MOUSE_CHAR:
 		return new MCMouseChar;
 	case F_MOUSE_CHAR_CHUNK:

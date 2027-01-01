@@ -65,6 +65,9 @@ public:
 	virtual ~HcActionSink() {}
 	// stackName empty = current stack. False = destination not found.
 	virtual bool goToCard(HcGoMode mode, const Common::String &stackName, int32_t cardId, const Common::String &cardName) = 0;
+	// HyperCard playMovie blocks until the movie finishes
+	// (movieclick: until the next click; moviebackground: at
+	// once). The real sink pumps; test fakes just record.
 	virtual bool playMovie(const HcPlayMovieRequest &request) = 0;
 	virtual void visualEffect(const Common::String &effect) = 0;
 	virtual void setCursor(const Common::String &cursor) = 0;

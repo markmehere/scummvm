@@ -673,6 +673,13 @@ private:
 // Director dispatch (hcSetClickLoc in hc_exec.cpp).
 void MCSetClickLoc(int32 p_x, int32 p_y);
 
+// PoC: id of the card currently being dispatched to, for
+// `the short id of this card` (chunk.cpp getsetprop shim). Set by
+// Director dispatch (hcSetCurrentCardId in hc_exec.cpp) and on
+// mid-handler `go`. 0 = no card recorded.
+void MCSetCurrentCardId(int32 p_id);
+int32 MCGetCurrentCardId(void);
+
 void MCExecTypeRelease(MCExecValue &self);
 void MCExecTypeCopy(const MCExecValue &self, MCExecValue &r_dest);
 bool MCExecTypeIsValueRef(MCExecValueType p_type);

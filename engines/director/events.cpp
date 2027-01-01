@@ -41,6 +41,7 @@
 #include "director/debugger/debugtools.h"
 #include "hc/hcnb.h" // MCHccard completeness for _hcInterestingCards entries in browseAdvance()
 #include "hc_actions.h" // hc_on_mouse_down/up(), hc_on_idle() pass-off
+#include "hc_wait.h" // hc_wait_set_mouse_button_down() for `the mouseclick`/`the mouse`
 
 namespace Director {
 
@@ -68,6 +69,15 @@ bool DirectorEngine::processEvents(bool captureClick, bool skipWindowManager) {
 		} else if (event.type == Common::EVENT_RBUTTONUP) {
 			_hcRightClickSuppressGoto = true; // cleared after the HC dispatch below
 		}
+
+		// HyperTalk `the mouseclick` / `the mouse`: record the physical
+		// button state before any dispatch below, so a mouseDown
+		// handler that waits sees the button as down. Both ScummVM
+		// buttons map to the single Mac button.
+		if (event.type == Common::EVENT_LBUTTONDOWN || event.type == Common::EVENT_RBUTTONDOWN)
+			hc_wait_set_mouse_button_down(true);
+		else if (event.type == Common::EVENT_LBUTTONUP || event.type == Common::EVENT_RBUTTONUP)
+			hc_wait_set_mouse_button_down(false);
 
 		// HyperCard pass-off: while a stack/card is showing, mouse actions
 		// go to hc_actions (mock onMouseDown/onMouseUp, incl. button hits)

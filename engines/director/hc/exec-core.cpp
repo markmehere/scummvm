@@ -37,6 +37,8 @@
 #include "express.h"
 #include "chunk.h" // MCChunk for MCFunction::parsetarget below
 #include "hcaction-sink.h" // MCProperty::set bridge below
+#include "hcwait-sink.h" // PoC: mouse-button state for `the mouse`/`the mouseclick` below
+#include "mcstring.h" // MCN_down/MCN_up for `the mouse` below
 #include "handler.h"
 #include "parentscript.h"
 #include "scriptpt.h"
@@ -2117,6 +2119,20 @@ Parse_stat MCProperty::parse(MCScriptPoint &sp, bool the)
 	else
 		which = (Properties)te->which;
 
+	// Reference property.cpp modifier handling: "the short id of
+	// ..." combines P_SHORT with P_ID into P_SHORT_ID (likewise
+	// abbreviate/long, and name/owner). Without this the trimmed
+	// parse stopped at "short" and the script failed to parse.
+	if (which == P_SHORT || which == P_ABBREVIATE || which == P_LONG)
+	{
+		if (sp.next(type) == PS_NORMAL && sp.lookup(SP_FACTOR, te) == PS_NORMAL
+		        && te->type == TT_PROPERTY
+		        && (te->which == P_ID || te->which == P_NAME || te->which == P_OWNER))
+			which = (Properties)(te->which + which - P_SHORT + 1);
+		else
+			sp.backup();
+	}
+
 	if (the && sp.skip_token(SP_FACTOR, TT_OF) == PS_NORMAL)
 	{
 		target = new (nothrow) MCChunk(False);
@@ -2131,8 +2147,39 @@ Parse_stat MCProperty::parse(MCScriptPoint &sp, bool the)
 
 void MCProperty::eval_ctxt(MCExecContext& ctxt, MCExecValue& r_value)
 {
-	(void)r_value;
-	debug("osmo hc stub: MCProperty::eval_ctxt");
+	// PoC: identity properties of "this card" only -- object
+	// resolution is stubbed (MCChunk::getoptionalobj), so these
+	// are answered from the card id recorded by Director dispatch
+	// (MCSetCurrentCardId above), the same way `the clickLoc` is
+	// recorded. Per HyperCard semantics the id of a card is its
+	// abbreviated form "card id N" and the short id the bare
+	// number. P_LONG_ID needs the stack name and still throws, as
+	// does every other property (stub contract).
+	MCChunk *t_chunk = target.Get();
+	MCCRef *t_card = t_chunk != nullptr ? t_chunk->getcardref() : nullptr;
+	if ((which == P_SHORT_ID || which == P_ID || which == P_ABBREV_ID)
+	        && t_card != nullptr && t_card->etype == CT_THIS
+	        && t_chunk->getobjectref() == nullptr
+	        && t_chunk->getbackgroundref() == nullptr
+	        && MCGetCurrentCardId() != 0)
+	{
+		int32 t_id = MCGetCurrentCardId();
+		if (which == P_SHORT_ID)
+		{
+			r_value . int_value = t_id;
+			r_value . type = kMCExecValueTypeInt;
+			return;
+		}
+		if (!MCStringFormat(r_value . stringref_value, "card id %d", t_id))
+		{
+			ctxt.Throw();
+			return;
+		}
+		r_value . type = kMCExecValueTypeStringRef;
+		return;
+	}
+
+	debug("osmo hc stub: MCProperty::eval_ctxt property %d", (int)which);
 	ctxt.Throw();
 }
 
@@ -2214,11 +2261,86 @@ void MCSetClickLoc(int32 p_x, int32 p_y)
 	s_clickLocY = p_y;
 }
 
+// PoC: current card id for `the short id of this card`, recorded
+// by Director dispatch (see MCSetClickLoc above).
+static int32 s_currentCardId = 0;
+
+void MCSetCurrentCardId(int32 p_id)
+{
+	s_currentCardId = p_id;
+}
+
+int32 MCGetCurrentCardId(void)
+{
+	return s_currentCardId;
+}
+
+
 void MCInterfaceEvalClickLoc(MCExecContext& ctxt, MCStringRef& r_string)
 {
 	Common::String t_loc = Common::String::format("%d,%d", s_clickLocX, s_clickLocY);
 	if (!MCStringCreateWithCString(t_loc.c_str(), r_string))
 		ctxt.Throw();
+}
+
+////////////////////////////////////////////////////////////////////////////////
+// PoC: `the mouseclick` and `the mouse is up/down`, backed by the
+// wait sink's button state (set on real button events by Director
+// dispatch and by the wait pump; a recording fake in tests). The
+// reference reads MCscreen->getmouseclick()/getmouse(); the PoC
+// has the single Mac button only, so any button number reads it.
+// Transplanted MCMouse parse/eval from funcs.cpp (the whole file
+// needs the object graph), next to MCInterfaceEvalClickLoc above
+// for the same reason.
+static bool HCMouseButtonIsDown(void)
+{
+	Director::HcWaitSink *t_sink = Director::hcGetWaitSink();
+	return t_sink && t_sink->mouseButtonDown();
+}
+
+void MCInterfaceEvalMouseClick(MCExecContext& ctxt, bool& r_bool)
+{
+	(void)ctxt;
+	r_bool = HCMouseButtonIsDown();
+}
+
+void MCInterfaceEvalMouse(MCExecContext& ctxt, integer_t p_which, MCNameRef& r_result)
+{
+	(void)ctxt;
+	(void)p_which;
+	r_result = HCMouseButtonIsDown() ? MCN_down : MCN_up;
+	MCValueRetain(r_result);
+}
+
+MCMouse::~MCMouse()
+{
+	delete which;
+}
+
+Parse_stat MCMouse::parse(MCScriptPoint &sp, bool the)
+{
+	if (!the)
+	{
+		if (get0or1param(sp, &which, the) != PS_NORMAL)
+		{
+			MCperror->add
+			(PE_MOUSE_BADPARAM, sp);
+			return PS_ERROR;
+		}
+	}
+	else
+		initpoint(sp);
+	return PS_NORMAL;
+}
+
+void MCMouse::eval_ctxt(MCExecContext &ctxt, MCExecValue &r_value)
+{
+	uinteger_t b;
+    if (!ctxt . EvalOptionalExprAsUInt(which, 0, EE_MOUSE_BADSOURCE, b))
+        return;
+
+	MCInterfaceEvalMouse(ctxt, b, r_value . nameref_value);
+    r_value . type = kMCExecValueTypeNameRef;
 }
 
 ////////////////////////////////////////////////////////////////////////////////

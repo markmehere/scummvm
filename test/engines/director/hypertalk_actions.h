@@ -199,6 +199,35 @@ public:
 		TS_ASSERT_EQUALS(_sink.gos[0].stackName, Common::String("CO.8"));
 	}
 
+	void test_mouseUpShortIdOfThisCard() {
+		// Regression: `the short id of this card` used to throw
+		// (object resolution is stubbed), aborting the handler on
+		// its first line so neither go fired. The current card id
+		// is recorded by dispatch (hcSetCurrentCardId).
+		Director::hcSetCurrentCardId(11877);
+		const char *scriptText = "on mouseUp\n"
+			"  if the short id of this card is 11877 then\n"
+			"    visual barn door close\n"
+			"    go to card id 15095\n"
+			"    play stop\n"
+			"    play CloseCabinet\n"
+			"  end if\n"
+			"  visual scroll right\n"
+			"  go to card id 13599\n"
+			"  wait while the mouseclick\n"
+			"end mouseUp";
+		bool found = false;
+		TS_ASSERT(Director::hcRunHyperTalkHandler(scriptText, "mouseUp", found));
+		TS_ASSERT(found);
+		Director::hcSetCurrentCardId(0);
+
+		TS_ASSERT_EQUALS(_sink.gos.size(), 2u);
+		if (_sink.gos.size() != 2)
+			return;
+		TS_ASSERT_EQUALS(_sink.gos[0].cardId, 15095);
+		TS_ASSERT_EQUALS(_sink.gos[1].cardId, 13599);
+	}
+
 	void test_goCardId() {
 		const char *scriptText = "go to card id 14561\n"
 			"go to card id 18601 of stack \"CO.1\"";
@@ -264,6 +293,10 @@ public:
 		TS_ASSERT_EQUALS(_sink.movies[0].movie, Common::String("Dice"));
 		TS_ASSERT(_sink.movies[0].noClear);
 		TS_ASSERT(!_sink.movies[0].preloadOnly);
+		// Blocking is the real sink's job (see hc_actions.cpp);
+		// the request defaults to it: neither background nor click.
+		TS_ASSERT(!_sink.movies[0].background);
+		TS_ASSERT(!_sink.movies[0].clickBlocking);
 	}
 
 	void test_playMoviePreloadThenPlay() {

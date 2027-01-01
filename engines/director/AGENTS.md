@@ -11,11 +11,11 @@ This is not an upstream PR. Working, readable code comes before ScummVM complian
 
 ## Status
 1. **Import and untangle (done):** OXT-Beyond sources are in `engines/director/hc/`. Import more only when a needed symbol requires it.
-2. **Stand-up (current):** The importer runs through OXT code. Basic navigation, movies, sound and scripting work.
+2. **Stand-up (current):** The importer runs through OXT code. Basic navigation, movies, sound and scripting work. The aim now is about moving scripting from 30% functional to the 98% functional.
 3. **Integration and polish (later):** Tighten end-to-end behaviour.
 
-## Current task
-Move the real script functionality from the mock parser to the OXT parser.
+## Previous task
+Scripting has largely now been moved from the mock parser to the OXT parser but there may still be helpful code in the mock parser.
 
 | | Mock parser | OXT parser |
 |---|---|---|
@@ -23,13 +23,20 @@ Move the real script functionality from the mock parser to the OXT parser.
 | Strength | Hooked up to real engine functionality | Robust parsing and execution |
 | Weakness | Naive line-by-line execution that skips most lines | Not yet connected to anything that plays a stack |
 
-Commands handled by the mock parser include `put`, `play`, `playmovie` and `go`.
+Much of the functionality of the OXT parser came for "free" including loops. Some, like variable management, required refinement to match with HyperTalk.
 
-On each launch, `director.cpp` runs a test script through `MCExecContext::doscript()` (the real OXT parser). It exercises `global`, `put ... into`, `put ... after`, `&&` and word chunks. The debug output is a calculated resutl of this script:
+A useful script debugger to standard out was also added [the printer of which you can see here](hc_script_print.cpp).
 
-```
-osmo hypertalk: MUSIC='Blues Bass Piano Sax'
-```
+## Current task
+The aim now is move OXT scritping from 30% to 98% functional. Some of the big missing pieces includ:
+
+* all forms of `wait` including time-based and input based waits
+* all `visual` commands (including but not limited to card transitions)
+* some behaviour we may be able to ignore or require minimal changes like `lock`, `unlock` and `xmemory`
+* HyperTalk's very unusual behaviour that allows scripts to operate across stacks and cards in a single invocation (so a script called from the mouse down event on one card can change stack and card and then manipulate the objects on that new card)
+* adjustments to the visual style of buttons (hiding/showing/transparent/opaue)
+
+To get across the `wait` command please read the [HANDOFF.md](HANDOFF.md) from the other session.
 
 ## Scope: 1990s HyperTalk only
 Include only:
@@ -47,6 +54,7 @@ If a link error or include leads into an excluded subsystem, remove or stub the 
 - Never use `MCVideoClip`. The only video is the Director movies (until we get to The Manhole Masterpiece Edition which does use QuickTime videos).
 - Prefer ScummVM for sound, media and resource forks. Standard C/C++ is fine in PoC and debug code.
 - Compilation of ScummVM can be done in the root directory of the project - `scummvm` - simply using the command `make`.
+- Unit tests can be run using `make test` but often use `.venv/bin/activate; make test/runner` because `python` is undefined on macOS.
 - Add no third-party dependencies.
 
 ## Key paths
@@ -65,6 +73,7 @@ Relative to `engines/director/` unless noted.
 | `hc/libfoundation/` | OXT core types and support routines |
 | `hc/util-core.cpp`, `hc/exec-core.h`, `hc/globals-core.cpp` | Interim files for the minimal engine. Add to these freely |
 | `/common/` (repo root) | ScummVM shared utilities |
+| `test/engines/director` | All unit tests related to this work |
 
 Parsing starts in files such as `scriptpt`, `keywords`, `hndlrlst`, `newobj` and `operator`.
 

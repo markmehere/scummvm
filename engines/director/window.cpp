@@ -681,14 +681,18 @@ bool Window::playHCMovie(const Common::String &name, bool centerAt, const Common
 		Frame *frame = score->_scoreCache[fi];
 		for (uint si = 0; si < frame->_sprites.size(); ++si) {
 			Sprite *sprite = frame->_sprites[si];
-			if (!sprite || sprite->_castId.isNull() || sprite->_spriteType == kInactiveSprite)
+			// QD vector shapes have no cast member (null castId) but
+			// are real scored sprites; only skip cast-less non-shapes.
+			if (!sprite || sprite->_spriteType == kInactiveSprite
+			        || (sprite->_castId.isNull() && !sprite->isQDShape()))
 				continue;
 			Common::Rect bbox = sprite->getBbox(false);
 			extendRect(contentRect, bbox);
 			if (fi > 0) {
 				Frame *prevFrame = score->_scoreCache[fi - 1];
 				Sprite *prev = si < prevFrame->_sprites.size() ? prevFrame->_sprites[si] : nullptr;
-				bool prevValid = prev && !prev->_castId.isNull() && prev->_spriteType != kInactiveSprite;
+				bool prevValid = prev && prev->_spriteType != kInactiveSprite
+				    && (!prev->_castId.isNull() || prev->isQDShape());
 				if (!prevValid || !(*prev == *sprite)) {
 					extendRect(activeRect, bbox);
 					if (prevValid)
@@ -749,6 +753,8 @@ void Window::stepHCMovie() {
 	score->step();
 	setCurrentMovie(hostMovie);
 	uint16 curFrame = score->getCurrentFrameNum();
+	if (curFrame != _hcMovieLastFrame)
+		debug("osmo hc movie: frame %d (rate %d)", curFrame, score->_currentFrameRate);
 	bool wrapped = curFrame < _hcMovieLastFrame;
 	_hcMovieLastFrame = curFrame;
 	if (score->_playState == kPlayStopped || wrapped) {
@@ -784,7 +790,13 @@ void Window::compositeHCMovie(Graphics::ManagedSurface *blitTo) {
 	for (uint i = 1; i < score->_channels.size(); ++i) {
 		Channel *orig = score->_channels[i];
 		Sprite *chanSprite = orig->_sprite;
-		if (!chanSprite || chanSprite->_castId.isNull() || !orig->_visible || orig->_hideFromStage)
+		// Unlike getSubChannels (cast-member movies), scored QD
+		// vector shapes are legitimate sprites with a null castId
+		// (geometry lives in the sprite itself) and must draw --
+		// standalone render draws them without a cast check.
+		if (!chanSprite || chanSprite->_spriteType == kInactiveSprite || !orig->_visible || orig->_hideFromStage)
+			continue;
+		if (chanSprite->_castId.isNull() && !chanSprite->isQDShape())
 			continue;
 		Sprite src = *chanSprite;
 		// Sprite coordinates are already stage-relative: standalone

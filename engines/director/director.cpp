@@ -52,6 +52,7 @@
 #include "hc_exec.h"
 #include "hc_import_bridge.h"
 #include "hc_sound.h"
+#include "hc_wait.h" // hcInstallRealWaitSink()
 #include "hc_stack_dump.h"
 #include "util.h"
 #include "hc/globals-core.h"
@@ -501,6 +502,7 @@ Common::Error DirectorEngine::run() {
 	hcEnsureHyperTalkInit();
 	hcInstallRealPlaySink();
 	hcInstallRealActionSink();
+	hcInstallRealWaitSink();
 	// Collected by hc_dump_stack_json() while dumping (deduped background
 	// bitmaps). Nothing consumes it any more -- browsing uses
 	// _hcInterestingCards -- but the dump API takes the array.

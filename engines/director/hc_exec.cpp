@@ -206,6 +206,10 @@ void hcSetClickLoc(int32_t x, int32_t y) {
 	MCSetClickLoc(x, y);
 }
 
+void hcSetCurrentCardId(int32_t id) {
+	MCSetCurrentCardId(id);
+}
+
 bool hcGetGlobalString(const char *name, Common::String &value) {
 	hcEnsureHyperTalkInit();
 

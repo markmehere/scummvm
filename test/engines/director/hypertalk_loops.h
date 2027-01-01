@@ -51,4 +51,20 @@ public:
 		TS_ASSERT(Director::hcGetGlobalString("MUSIC", music));
 		TS_ASSERT_EQUALS(music, Common::String("N=3,TOTAL=6"));
 	}
+
+	void test_repeatWhile() {
+		const char *scriptText = "global MUSIC, N, TOTAL\n"
+			"put 0 into N\n"
+			"put 0 into TOTAL\n"
+			"repeat while N < 3\n"
+			"  put N + 1 into N\n"
+			"  put TOTAL + N into TOTAL\n"
+			"end repeat\n"
+			"put \"N=\" & N & \",TOTAL=\" & TOTAL into MUSIC";
+		TS_ASSERT(Director::hcRunHyperTalkScript(scriptText));
+
+		Common::String music;
+		TS_ASSERT(Director::hcGetGlobalString("MUSIC", music));
+		TS_ASSERT_EQUALS(music, Common::String("N=3,TOTAL=6"));
+	}
 };
