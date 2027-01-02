@@ -33,6 +33,7 @@
 #include "director/director.h"
 #include "director/window.h"
 #include "director/hc/hcwait-sink.h"
+#include "director/hc/hcaction-sink.h" // hcGetActionSink(): cursor reveal-on-move during blocking playMovie/waits
 #include "director/hc_sound.h"
 #include "director/hc_wait.h"
 
@@ -103,6 +104,12 @@ private:
 			case Common::EVENT_LBUTTONUP:
 			case Common::EVENT_RBUTTONUP:
 				_buttonDown = false;
+				break;
+			case Common::EVENT_MOUSEMOVE:
+				// Moves consumed by a blocking playMovie/wait still
+				// reveal a hidden cursor (hideuntilmousemoves).
+				if (HcActionSink *t_sink = hcGetActionSink())
+					t_sink->cursorMouseMoved();
 				break;
 			case Common::EVENT_QUIT:
 				g_director->quitGame();

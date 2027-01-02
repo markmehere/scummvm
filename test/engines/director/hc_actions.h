@@ -31,6 +31,8 @@ class HCActionsTestSuite : public CxxTest::TestSuite {
 		Common::Array<GoCall> gos;
 		Common::Array<Director::HcPlayMovieRequest> movies;
 		Common::Array<Common::String> visuals;
+		Common::Array<int32_t> customCursors;
+		int cursorReveals = 0;
 		Common::Array<HiliteCall> hilites;
 		Common::String cursor;
 		bool lockmessages;
@@ -45,6 +47,8 @@ class HCActionsTestSuite : public CxxTest::TestSuite {
 			gos.clear();
 			movies.clear();
 			visuals.clear();
+			customCursors.clear();
+			cursorReveals = 0;
 			hilites.clear();
 			cursor.clear();
 			lockmessages = false;
@@ -85,6 +89,14 @@ class HCActionsTestSuite : public CxxTest::TestSuite {
 		void setCursor(const Common::String &c) override {
 			cursor = c;
 		}
+
+		bool setCustomCursor(int32_t cursorId) override {
+			customCursors.push_back(cursorId);
+			return true;
+		}
+
+		void applyCursor() override {}
+		void cursorMouseMoved() override { cursorReveals++; }
 
 		void setLockMessages(bool lock) override {
 			lockmessages = lock;
@@ -502,6 +514,60 @@ public:
 		TS_ASSERT(!_sink.lockmessages);
 		TS_ASSERT(!_sink.lockrecent);
 		TS_ASSERT_EQUALS(_sink.visuals.size(), 1u);
+	}
+
+	void test_xCursor() {
+		// Osmo's xCursor XCMD, both spellings; the statement after
+		// it must still run.
+		TS_ASSERT(Director::hcRunHyperTalkScript("xCursor 18335\nvisual dissolve"));
+		TS_ASSERT_EQUALS(_sink.customCursors.size(), 1u);
+		if (_sink.customCursors.size() == 1)
+			TS_ASSERT_EQUALS(_sink.customCursors[0], 18335);
+		TS_ASSERT_EQUALS(_sink.visuals.size(), 1u);
+
+		_sink.reset();
+		TS_ASSERT(Director::hcRunHyperTalkScript("xCursor(6069)"));
+		TS_ASSERT_EQUALS(_sink.customCursors.size(), 1u);
+		if (_sink.customCursors.size() == 1)
+			TS_ASSERT_EQUALS(_sink.customCursors[0], 6069);
+	}
+
+	void test_cursorConstants() {
+		// OXT evaluates cursor names to integer constants (the
+		// real sink maps them back: hand=28, arrow=29, ibeam=9).
+		TS_ASSERT(Director::hcRunHyperTalkScript("set cursor to hand"));
+		TS_ASSERT_EQUALS(_sink.cursor, Common::String("28"));
+		_sink.reset();
+		TS_ASSERT(Director::hcRunHyperTalkScript("set cursor to arrow"));
+		TS_ASSERT_EQUALS(_sink.cursor, Common::String("29"));
+		_sink.reset();
+		TS_ASSERT(Director::hcRunHyperTalkScript("set cursor to ibeam"));
+		TS_ASSERT_EQUALS(_sink.cursor, Common::String("9"));
+	}
+
+	void test_putLocOfBgButtonIsFoundButStubbed() {
+		// Regression (the silent carrotLoc scare):
+		// `put loc of bg button carrot into X` -- property chunk
+		// with no leading "the" -- used to fail the whole handler
+		// parse (trimmed MCProperty::parse gated the target on
+		// `the`), so the handler vanished: not found, no error,
+		// no go. It must parse and be found; execution then hits
+		// the still-stubbed loc property and fails visibly
+		// (found, !ok, following statement never runs). Real loc
+		// support is future work.
+		const char *scripts[] = {
+			"on mouseUp\n  global CARROTLOC\n  put loc of bg button carrot into CARROTLOC\n  visual dissolve\nend mouseUp",
+			"on mouseUp\n  global CARROTLOC\n  put the loc of bg button carrot into CARROTLOC\n  visual dissolve\nend mouseUp",
+			"on mouseUp\n  set loc of bg button carrot to 80,100\n  visual dissolve\nend mouseUp",
+		};
+		for (uint i = 0; i < ARRAYSIZE(scripts); ++i) {
+			_sink.reset();
+			bool found = false;
+			bool ok = Director::hcRunHyperTalkHandler(scripts[i], "mouseUp", found);
+			TS_ASSERT(found);
+			TS_ASSERT(!ok);
+			TS_ASSERT_EQUALS(_sink.visuals.size(), 0u);
+		}
 	}
 
 	void test_visual() {

@@ -1224,6 +1224,17 @@ public:
 	virtual void exec_ctxt(MCExecContext &);
 };
 
+// PoC: Osmo xCursor XCMD (trimmed implementation in
+// hc/hcaction.cpp): set a custom CURS cursor by resource id.
+class MCXCursor : public MCStatement
+{
+	int32_t m_cursorId;
+public:
+	MCXCursor() : m_cursorId(-1) {}
+	virtual Parse_stat parse(MCScriptPoint &);
+	virtual void exec_ctxt(MCExecContext &);
+};
+
 class MCPrepare : public MCMM
 {
 public:

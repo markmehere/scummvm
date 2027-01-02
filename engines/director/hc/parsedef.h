@@ -2225,7 +2225,9 @@ enum Statements {
     S_WAIT,
     S_WRITE,
     // PoC: HyperCard xmemory XCMD as a statement (deliberate no-op)
-    S_XMEMORY
+    S_XMEMORY,
+    // PoC: Osmo xCursor XCMD as a statement (custom cursor by id)
+    S_XCURSOR
 };
 
 // types of characters found by lex

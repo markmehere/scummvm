@@ -41,6 +41,7 @@
 #include "director/debugger/debugtools.h"
 #include "hc/hcnb.h" // MCHccard completeness for _hcInterestingCards entries in browseAdvance()
 #include "hc_actions.h" // hc_on_mouse_down/up(), hc_on_idle() pass-off
+#include "hc/hcaction-sink.h" // hcGetActionSink(): cursor re-apply on card show
 #include "hc_wait.h" // hc_wait_set_mouse_button_down() for `the mouseclick`/`the mouse`
 
 namespace Director {
@@ -86,10 +87,13 @@ bool DirectorEngine::processEvents(bool captureClick, bool skipWindowManager) {
 		// button additionally advances the browse sequence after this loop.
 		if (_activeCard &&
 		    (event.type == Common::EVENT_LBUTTONDOWN || event.type == Common::EVENT_RBUTTONDOWN ||
-		     event.type == Common::EVENT_LBUTTONUP || event.type == Common::EVENT_RBUTTONUP)) {
+		     event.type == Common::EVENT_LBUTTONUP || event.type == Common::EVENT_RBUTTONUP ||
+		     event.type == Common::EVENT_MOUSEMOVE)) {
 			Common::Rect inner = _stage->getMacWindow()->getInnerDimensions();
 			Common::Point cardPos(event.mouse.x - inner.left, event.mouse.y - inner.top);
-			if (event.type == Common::EVENT_LBUTTONDOWN || event.type == Common::EVENT_RBUTTONDOWN)
+			if (event.type == Common::EVENT_MOUSEMOVE)
+				hc_on_mouse_move(_activeStack, _activeCard, cardPos);
+			else if (event.type == Common::EVENT_LBUTTONDOWN || event.type == Common::EVENT_RBUTTONDOWN)
 				hc_on_mouse_down(_activeStack, _activeCard, cardPos);
 			else
 				hc_on_mouse_up(_activeStack, _activeCard, cardPos);
@@ -121,10 +125,17 @@ bool DirectorEngine::processEvents(bool captureClick, bool skipWindowManager) {
 			switch (event.type) {
 			case Common::EVENT_MOUSEMOVE:
 				if (_cursorWindow) {
-					// The cursor is no longer in a window.
-					// Set it to the default arrow cursor (hand while an
-					// HC card is showing, matching showHCCard()).
-					_wm->replaceCursor(_stage && _stage->getHCCard() ? Graphics::kMacCursorHand : Graphics::kMacCursorArrow);
+					// The cursor is no longer in a window: restore the
+					// default arrow, or the HC sink's current cursor
+					// while a card is showing (matching showHCCard()).
+					if (_stage && _stage->getHCCard()) {
+						if (Director::HcActionSink *t_sink = Director::hcGetActionSink())
+							t_sink->applyCursor();
+						else
+							_wm->replaceCursor(Graphics::kMacCursorHand);
+					} else {
+						_wm->replaceCursor(Graphics::kMacCursorArrow);
+					}
 					_cursorWindow = nullptr;
 				}
 				break;
@@ -192,13 +203,16 @@ void DirectorEngine::showHCCard(MCHcstak *stack, MCHccard *card) {
 	_activeStack = stack;
 	_activeCard = card;
 	_currentWindow->setHCCard(stack, card); // supersedes any queued movie and stops its sound
-	// HyperCard's default cursor is the hand, and no HyperCard stack
-	// ships one (hence the builtin). Director movies have no card up
-	// (Window::setNextMovie clears it and restores the arrow), so this
-	// never leaks into a movie. Set it here, not via a Director Cursor:
-	// while a card is held Window::render() never reaches
-	// Score::renderCursor().
-	_wm->replaceCursor(Graphics::kMacCursorHand);
+	// The cursor is global HyperCard state owned by the action
+	// sink (default: the hand, no stack ships a default): re-apply
+	// its current spec rather than forcing a shape, so a script's
+	// `set cursor to none` survives a `go to this card`. Director
+	// movies have no card up (Window::setNextMovie restores the
+	// arrow), so this never leaks into a movie.
+	if (Director::HcActionSink *t_sink = Director::hcGetActionSink())
+		t_sink->applyCursor();
+	else
+		_wm->replaceCursor(Graphics::kMacCursorHand);
 }
 
 void DirectorEngine::browseAdvance() {

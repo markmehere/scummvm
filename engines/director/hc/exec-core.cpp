@@ -2133,7 +2133,13 @@ Parse_stat MCProperty::parse(MCScriptPoint &sp, bool the)
 			sp.backup();
 	}
 
-	if (the && sp.skip_token(SP_FACTOR, TT_OF) == PS_NORMAL)
+	// The reference parses the `of <target>` whenever `of` follows,
+	// with or without a leading "the" (property.cpp:1241ff);
+	// `the` only gates its custom-variable fallback, omitted in
+	// this trimmed parse. Gating on `the` here made
+	// `put loc of bg button carrot into X` fail the whole handler
+	// parse -- handler invisible, no error, no navigation.
+	if (sp.skip_token(SP_FACTOR, TT_OF) == PS_NORMAL)
 	{
 		target = new (nothrow) MCChunk(False);
 		if (target->parse(sp, False) != PS_NORMAL)

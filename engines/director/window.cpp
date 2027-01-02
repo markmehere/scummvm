@@ -770,8 +770,18 @@ bool Window::playHCMovie(const Common::String &name, bool centerAt, const Common
 }
 
 void Window::stopHCMovie(bool keepPersistedFrame) {
-	if (_hcMovie)
+	if (_hcMovie) {
 		debug("osmo hc movie: stopping '%s'", _hcMovie->getMacName().c_str());
+		// The overlay's score sounds (Director channels 1/2) end with
+		// the movie, however it ends: natural/range finish (via
+		// stepHCMovie's finishHCMovie), a movieclick, moviestop/
+		// movieclose, or a card/stack switch -- every path funnels
+		// through here. The HC `play` queue is untouched: it lives
+		// on channel 255 (hc_sound.cpp), so a script's `play` sound
+		// started just before a `go to` still survives the switch.
+		_soundManager->stopSound(1);
+		_soundManager->stopSound(2);
+	}
 	delete _hcMovie;
 	_hcMovie = nullptr;
 	_hcMovieLastFrame = 0;
@@ -812,13 +822,9 @@ void Window::stepHCMovie() {
 				debug("osmo hc movie: final frame persisted (movienoupdate)");
 			}
 		}
-		// A movie that ends on its own stops its score sound (channels
-		// 1/2); a segment ending mid-sound must not bleed into the next
-		// card. Deliberately only here, on the natural-finish path --
-		// stopHCMovie() (card switch, a superseding movie, moviestop)
-		// leaves other sounds alone.
-		_soundManager->stopSound(1);
-		_soundManager->stopSound(2);
+		// Score sound (channels 1/2) is stopped by stopHCMovie(),
+		// which every end path (natural finish, range end, click,
+		// navigation, moviestop) funnels through.
 		stopHCMovie(_hcPersistSurface != nullptr);
 	};
 	bool loopedToRangeStart = false;

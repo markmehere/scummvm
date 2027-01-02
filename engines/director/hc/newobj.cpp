@@ -132,6 +132,9 @@ MCStatement *MCN_new_statement(int16 which)
 	// PoC: HyperCard xmemory (deliberate no-op, hc/hcaction.cpp)
 	case S_XMEMORY:
 		return new MCXMemory;
+	// PoC: Osmo xCursor (custom cursor by id, hc/hcaction.cpp)
+	case S_XCURSOR:
+		return new MCXCursor;
 	default:
 		break;
 	}

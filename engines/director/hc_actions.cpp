@@ -152,6 +152,13 @@ public:
 	bool lockmessages = false;
 	bool lockrecent = false;
 	bool lockscreen = false; // boolean, per design: double lock/unlock idempotent
+	// Cursor spec + visibility, owned here (showHCCard re-applies
+	// via applyCursor() instead of forcing a shape). The spec
+	// survives `set cursor to none`: hiding only flips visibility,
+	// and the next mouse move reveals the same spec again.
+	Graphics::MacCursorType cursorType = Graphics::kMacCursorHand;
+	int32_t customCursorId = -1; // >= 0: custom CURS spec wins over cursorType
+	bool cursorHidden = false;
 
 	bool goToCard(HcGoMode mode, const Common::String &stackName, int32_t cardId, const Common::String &cardName) override {
 		MCHcstak *targetStack = stackName.empty() ? stack : findStackByName(stackName);
@@ -281,11 +288,143 @@ public:
 		debug("osmo hc visual: '%s' (not rendered yet)", effect.c_str());
 	}
 
-	void setCursor(const Common::String &cursor) override {
-		// Recorded only for now (the mock ignored cursor lines too).
-		debug("osmo hc set: cursor to %s (not applied yet)", cursor.c_str());
+	void applyCursor() override {
+		if (!g_director || !g_director->_wm)
+			return;
+		if (cursorHidden) {
+			g_director->_wm->replaceCursor(Graphics::kMacCursorOff);
+			return;
+		}
+		if (customCursorId >= 0 && applyCustomNow(customCursorId))
+			return;
+		// A custom spec whose CURS id the current stack lacks (the
+		// stack changed under the spec) falls back to the builtin.
+		g_director->_wm->replaceCursor(cursorType);
 	}
 
+	void cursorMouseMoved() override {
+		// hidecursoruntilmousemoves: any mouse movement reveals a
+		// hidden cursor, shape unchanged.
+		if (!cursorHidden)
+			return;
+		cursorHidden = false;
+		debug("osmo hc cursor: reappearing on mouse move");
+		applyCursor();
+	}
+
+	void setCursor(const Common::String &cursor) override {
+		// OXT evaluates the cursor constants to integers (lextable
+		// constant_table): none=0, busy=6, cross=7, ibeam=9, plus=13,
+		// clock=14, help=15, hand=28, arrow=29. The reference
+		// remaps 28/29 to its PI_HAND/PI_ARROW; raw PI ids 1 (arrow)
+		// and 8 (hand) are accepted too. Ids >= 31 are custom CURS
+		// resources. Names still arrive as written when a variable
+		// holds one.
+		if (!g_director || !g_director->_wm)
+			return;
+		Common::String t_text = cursor;
+		t_text.toLowercase();
+		if (t_text == "none" || t_text == "0") {
+			cursorHidden = true; // spec retained, see cursorMouseMoved
+			applyCursor();
+			return;
+		}
+		Graphics::MacCursorType t_type;
+		bool t_known = true;
+		if (t_text == "hand")
+			t_type = Graphics::kMacCursorHand;
+		else if (t_text == "arrow")
+			t_type = Graphics::kMacCursorArrow;
+		else if (t_text == "crosshair" || t_text == "cross")
+			t_type = Graphics::kMacCursorCrossHair;
+		else if (t_text == "watch" || t_text == "clock" || t_text == "busy")
+			t_type = Graphics::kMacCursorWatch;
+		else if (t_text == "ibeam" || t_text == "beam")
+			t_type = Graphics::kMacCursorBeam;
+		else if (!t_text.empty() && t_text[0] >= '0' && t_text[0] <= '9') {
+			int32 t_id = atoi(t_text.c_str());
+			switch (t_id) {
+			case 28: case 8:  t_type = Graphics::kMacCursorHand; break;
+			case 29: case 1:  t_type = Graphics::kMacCursorArrow; break;
+			case 9:           t_type = Graphics::kMacCursorBeam; break;
+			case 7: case 13:  t_type = Graphics::kMacCursorCrossHair; break;
+			case 14: case 6:  t_type = Graphics::kMacCursorWatch; break;
+			case 15:          t_type = Graphics::kMacCursorArrow; break; // help: no '?' builtin
+			default:
+				if (t_id >= 31)
+					setCustomCursor(t_id);
+				else
+					debug("osmo hc cursor: unknown cursor id %d, ignored", (int)t_id);
+				return;
+			}
+		} else {
+			t_known = false;
+			t_type = Graphics::kMacCursorArrow;
+		}
+		if (!t_known) {
+			debug("osmo hc cursor: unknown cursor '%s', ignored", cursor.c_str());
+			return;
+		}
+		cursorType = t_type;
+		customCursorId = -1;
+		cursorHidden = false;
+		applyCursor();
+	}
+
+	bool setCustomCursor(int32_t cursorId) override {
+		if (!applyCustomNow(cursorId))
+			return false;
+		customCursorId = cursorId;
+		cursorHidden = false;
+		return true;
+	}
+
+private:
+	// Decode and apply one CURS bitmap now (no state change).
+	bool applyCustomNow(int32_t cursorId) {
+		// CURS resources are 16x16 1-bit shape+mask (hcnb cursor()):
+		// rows padded to a multiple of 4 bytes, bits MSB first.
+		// Encode to the MacWindowManager's indexed form against its
+		// 2-entry cursor palette (0 black, 1 white, 3 transparent):
+		// mask=0 is transparent (classic XOR pixels, mask=0/shape=1,
+		// collapse to transparent -- acceptable at 16x16).
+		if (!g_director || !g_director->_wm || !stack || !stack->cursors)
+			return false;
+		MCHcbmap *t_first = stack->cursors;
+		MCHcbmap *t_cur = t_first;
+		MCHcbmap *t_found = nullptr;
+		do {
+			if ((int32_t)t_cur->id == cursorId) {
+				t_found = t_cur;
+				break;
+			}
+			t_cur = t_cur->next();
+		} while (t_cur && t_cur != t_first);
+		if (!t_found || !t_found->data || !t_found->mask) {
+			warning("osmo hc cursor: no cursor id %d in stack '%s'", (int)cursorId,
+			        stack->name ? stack->name : "(none)");
+			return false;
+		}
+		const int t_w = t_found->rect.width;
+		const int t_h = t_found->rect.height;
+		const uint32 t_stride = ((t_w + 31) & ~31) / 8;
+		byte *t_bytes = new byte[t_w * t_h];
+		for (int y = 0; y < t_h; ++y) {
+			for (int x = 0; x < t_w; ++x) {
+				byte t_bit = 0x80 >> (x & 7);
+				bool t_shape = (t_found->data[y * t_stride + (x >> 3)] & t_bit) != 0;
+				bool t_mask = (t_found->mask[y * t_stride + (x >> 3)] & t_bit) != 0;
+				t_bytes[y * t_w + x] = !t_mask ? 3 : (t_shape ? 0 : 1);
+			}
+		}
+		g_director->_wm->replaceCustomCursor(t_bytes, t_w, t_h, t_found->xhot, t_found->yhot, 3);
+		delete[] t_bytes;
+		debug("osmo hc cursor: custom %d (%dx%d, hotspot %u,%u)", (int)cursorId, t_w, t_h,
+		      (unsigned)t_found->xhot, (unsigned)t_found->yhot);
+		return true;
+	}
+
+public:
 	void setLockMessages(bool lock) override {
 		lockmessages = lock;
 		debug("osmo hc set: lockmessages to %s", lock ? "true" : "false");
@@ -449,8 +588,15 @@ bool runOxtHandler(MCHcstak *stack, MCHccard *card, const char *script, const ch
 		hcSetClickLoc(clickPos.x, clickPos.y);
 
 	// Like the mock parser did: show the script being executed,
-	// re-indented so nested blocks are readable.
-	if (scriptHasHandler(script, handler))
+	// re-indented so nested blocks are readable. Except
+	// mouseWithin/mouseLeave: they fire on (nearly) every mouse
+	// move, so dumping their scripts floods the log and buries
+	// real errors. A failure there still gets the marked-script
+	// dump from hcLogLastError; successes stay quiet.
+	const bool t_scriptHasHandler = scriptHasHandler(script, handler);
+	const bool t_moveNoise = Common::String(handler).equalsIgnoreCase("mouseWithin") ||
+	                         Common::String(handler).equalsIgnoreCase("mouseLeave");
+	if (t_scriptHasHandler && !t_moveNoise)
 		hc_debug_print_script(label, script);
 
 	bool found = false;
@@ -458,8 +604,15 @@ bool runOxtHandler(MCHcstak *stack, MCHccard *card, const char *script, const ch
 	--handlerDepth;
 	if (outermostHandler)
 		s_actionSink.resetLocks();
-	if (!found)
+	if (!found) {
+		// The message passing on is silent by design -- unless the
+		// script textually has this handler, in which case the
+		// executor failing to find it means its parse failed.
+		// Say so instead of vanishing (the carrotLoc scare).
+		if (t_scriptHasHandler)
+			warning("osmo hc: %s on %s (card %u): handler text present but not found -- script parse failed?", label, handler, card ? card->id : 0);
 		return false;
+	}
 	debug("osmo hc: %s on %s (card %u)%s", label, handler, card ? card->id : 0, ok ? "" : " (error)");
 	return s_actionSink.navigated;
 }
@@ -522,6 +675,78 @@ void hc_on_mouse_up(MCHcstak *stack, MCHccard *card, const Common::Point &cardPo
 		return; // a goto fired: the background handler must not run against the new card
 	if (bkgd)
 		runOxtHandler(stack, card, bkgd->script, "mouseUp", "background");
+}
+
+// The object the mouse was last over, for mouseEnter/Leave edge
+// detection. A button (card or background) or the card itself;
+// tracked by identity, and silently dropped when the card changes
+// (a `go` sends no mouseLeave to the card being left).
+struct HoverTarget {
+	MCHccard *card;
+	MCHcbutton *button;
+	bool fromBackground;
+};
+HoverTarget s_hover = {nullptr, nullptr, false};
+
+bool hoverSame(const HoverTarget &a, const HoverTarget &b) {
+	return a.card == b.card && a.button == b.button && a.fromBackground == b.fromBackground;
+}
+
+// One move message to a hover target, following the message path:
+// a button only, else the card then its background (as idle does).
+// Returns true when a handler navigated (a goto fired).
+bool dispatchMoveHandler(MCHcstak *stack, MCHccard *card, const HoverTarget &target, const char *handler, const Common::Point &pos) {
+	if (target.button)
+		return runOxtHandler(stack, card, target.button->script, handler, "button", target.button, target.fromBackground, pos);
+	if (runOxtHandler(stack, card, card->script, handler, "card", nullptr, false, pos))
+		return true;
+	MCHcbkgd *bkgd = stack->getbkgd(card->bkgdid);
+	if (bkgd)
+		return runOxtHandler(stack, card, bkgd->script, handler, "background", nullptr, false, pos);
+	return false;
+}
+
+void hc_on_mouse_move(MCHcstak *stack, MCHccard *card, const Common::Point &cardPos) {
+	// Any mouse movement reveals a cursor hidden with
+	// `set cursor to none` (hidecursoruntilmousemoves).
+	s_actionSink.cursorMouseMoved();
+	if (!stack || !card) {
+		s_hover.card = nullptr;
+		s_hover.button = nullptr;
+		return;
+	}
+	HoverTarget t_target;
+	t_target.card = card;
+	t_target.button = buttonAt(card->hcbuttons, cardPos);
+	t_target.fromBackground = false;
+	if (!t_target.button) {
+		MCHcbkgd *bkgd = stack->getbkgd(card->bkgdid);
+		if (bkgd) {
+			t_target.button = buttonAt(bkgd->hcbuttons, cardPos);
+			t_target.fromBackground = t_target.button != nullptr;
+		}
+	}
+	if (!hoverSame(t_target, s_hover)) {
+		if (s_hover.card == card) {
+			// Leaving the old target on this same card.
+			if (dispatchMoveHandler(stack, card, s_hover, "mouseLeave", cardPos)) {
+				s_hover.card = nullptr;
+				s_hover.button = nullptr;
+				return; // navigated: no enter/within on the card just left
+			}
+		}
+		// s_hover.card != card: the card changed under us (a go);
+		// no mouseLeave is sent, per above.
+		s_hover = t_target;
+		if (dispatchMoveHandler(stack, card, t_target, "mouseEnter", cardPos)) {
+			s_hover.card = nullptr;
+			s_hover.button = nullptr;
+			return;
+		}
+	}
+	// mouseWithin fires on every move while over the target (HC
+	// sends it continuously; move-driven is the PoC approximation).
+	dispatchMoveHandler(stack, card, t_target, "mouseWithin", cardPos);
 }
 
 void hc_on_idle(MCHcstak *stack, MCHccard *card) {

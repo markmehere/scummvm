@@ -462,6 +462,7 @@ const LT command_table[] =
         {"visual", TT_STATEMENT, S_VISUAL},
         {"wait", TT_STATEMENT, S_WAIT},
         {"write", TT_STATEMENT, S_WRITE},
+        {"xcursor", TT_STATEMENT, S_XCURSOR},
         {"xmemory", TT_STATEMENT, S_XMEMORY}
     };
 extern const uint32 command_table_size = ELEMENTS(command_table);

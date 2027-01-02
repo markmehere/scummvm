@@ -20,6 +20,10 @@ namespace Director {
 
 void hc_on_mouse_down(MCHcstak *stack, MCHccard *card, const Common::Point &cardPos);
 void hc_on_mouse_up(MCHcstak *stack, MCHccard *card, const Common::Point &cardPos);
+// Mouse-move messages (mouseEnter/mouseLeave edges, mouseWithin
+// per move), dispatched to the button/card/background under the
+// pointer. cardPos is in card coordinates.
+void hc_on_mouse_move(MCHcstak *stack, MCHccard *card, const Common::Point &cardPos);
 void hc_on_idle(MCHcstak *stack, MCHccard *card);
 
 // Register the real (engine-backed) action sink for OXT go/visual/set.

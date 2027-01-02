@@ -626,3 +626,46 @@ Parse_stat MCXMemory::parse(MCScriptPoint &sp) {
 void MCXMemory::exec_ctxt(MCExecContext &) {
 	debug("osmo hc: xmemory(1) ignored");
 }
+
+////////////////////////////////////////////////////////////////////////////////
+// MCXCursor (trimmed: Osmo's xCursor XCMD. Both spellings occur in
+// the stacks, `xCursor 18335` and `xCursor(18335)`; the argument is
+// always a CURS resource id literal. The sink resolves it against
+// the current stack's cursors.)
+
+Parse_stat MCXCursor::parse(MCScriptPoint &sp) {
+	initpoint(sp);
+	Symbol_type type;
+	while (sp.next(type) == PS_NORMAL) {
+		Common::String t_text = hcTokenText(sp);
+		// Strip surrounding parens (the `xCursor(18335)` spelling).
+		while (!t_text.empty() && (t_text[0] == '(' || t_text[0] == ')'))
+			t_text = t_text.substr(1);
+		while (!t_text.empty() && t_text[t_text.size() - 1] == ')')
+			t_text = t_text.substr(0, t_text.size() - 1);
+		bool t_numeric = !t_text.empty();
+		for (uint32 i = 0; i < t_text.size(); ++i)
+			if (t_text[i] < '0' || t_text[i] > '9')
+				t_numeric = false;
+		if (t_numeric && m_cursorId < 0)
+			m_cursorId = atoi(t_text.c_str());
+	}
+	if (m_cursorId < 0) {
+		MCperror->add(PE_PLAY_BADCLIP, sp);
+		return PS_ERROR;
+	}
+	return PS_NORMAL;
+}
+
+void MCXCursor::exec_ctxt(MCExecContext &ctxt) {
+	Director::HcActionSink *t_sink = Director::hcGetActionSink();
+	if (t_sink == nullptr) {
+		debug("osmo hc cursor: no action sink installed");
+		ctxt.Throw();
+		return;
+	}
+	if (!t_sink->setCustomCursor(m_cursorId)) {
+		debug("osmo hc cursor: xCursor %d not found", (int)m_cursorId);
+		ctxt.Throw();
+	}
+}

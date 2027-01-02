@@ -71,6 +71,17 @@ public:
 	virtual bool playMovie(const HcPlayMovieRequest &request) = 0;
 	virtual void visualEffect(const Common::String &effect) = 0;
 	virtual void setCursor(const Common::String &cursor) = 0;
+	// Osmo's xCursor XCMD: a custom CURS resource by id, resolved
+	// against the current stack's cursors. False = no such cursor.
+	virtual bool setCustomCursor(int32_t cursorId) = 0;
+	// Re-apply the current cursor spec (and visibility) to the
+	// window manager. showHCCard calls this instead of forcing a
+	// shape: the cursor is global and persists across `go`.
+	virtual void applyCursor() = 0;
+	// The hide-until-mouse-moves quirk (reference:
+	// hidecursoruntilmousemoves): a hidden cursor reappears, with
+	// its current shape, on the next mouse movement.
+	virtual void cursorMouseMoved() = 0;
 	virtual void setLockMessages(bool lock) = 0;
 	virtual bool lockMessages() const = 0;
 	// lockrecent: a plain boolean like lockmessages. In this PoC it
