@@ -40,6 +40,40 @@ static byte *readWholeStream(Common::SeekableReadStream *stream, uint32 &size) {
 	return data;
 }
 
+// PoC: snapshot every button's imported rect/atts (card and
+// background buttons alike) so an ephemeral stack can revert
+// them when a card is left -- see MCHcbutton::saveorig/revert.
+static void snapshotButtonOriginals(MCHcstak *stack) {
+	if (!stack)
+		return;
+	auto snapButtons = [](MCHcbutton *buttons) {
+		if (!buttons)
+			return;
+		MCHcbutton *first = buttons;
+		MCHcbutton *button = first;
+		do {
+			button->saveorig();
+			button = button->next();
+		} while (button && button != first);
+	};
+	if (stack->hccards) {
+		MCHccard *first = stack->hccards;
+		MCHccard *card = first;
+		do {
+			snapButtons(card->hcbuttons);
+			card = card->next();
+		} while (card && card != first);
+	}
+	if (stack->hcbkgds) {
+		MCHcbkgd *first = stack->hcbkgds;
+		MCHcbkgd *bkgd = first;
+		do {
+			snapButtons(bkgd->hcbuttons);
+			bkgd = bkgd->next();
+		} while (bkgd && bkgd != first);
+	}
+}
+
 IO_stat hc_import_buffer(const Common::Path &path, MCHcstak *&stackPtr) {
 	stackPtr = nullptr;
 
@@ -93,6 +127,8 @@ IO_stat hc_import_buffer(const Common::Path &path, MCHcstak *&stackPtr) {
 
 	// Both buffers are only read while the import runs.
 	IO_stat stat = hc_import(nameRef, p_stream, r_stream, stackPtr);
+	if (stat == IO_NORMAL && stackPtr)
+		snapshotButtonOriginals(stackPtr);
 	MCS_close(p_stream);
 	if (r_stream)
 		MCS_close(r_stream);

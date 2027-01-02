@@ -1958,6 +1958,19 @@ Parse_stat MCScriptPoint::parseexp(bool single, bool items,
 						}
 						newfact = new (nothrow) MCLiteral(gettoken_nameref());
 					}
+					else if (single && !doingthe
+					        && static_cast<MCProperty *>(newfact)->gettargetchunk() == nullptr)
+					{
+						// PoC HC: a keyword-named object in reference
+						// position (`show button eraser`, `... button
+						// brush`): the name is a property word, but in
+						// this single-factor, no-"of" position HyperCard
+						// reads it as the literal name. (With "the" it
+						// stays the global property.)
+						delete newfact;
+						*this = thesp;
+						newfact = new (nothrow) MCLiteral(gettoken_nameref());
+					}
 					MCerrorlock--;
 					insertfactor(newfact, curfact, top);
 					doingthe = needfact = False;

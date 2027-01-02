@@ -190,6 +190,10 @@ public:
 	// at rangeStart.
 	bool playHCMovie(const Common::String &name, bool centerAt, const Common::Point &atPos, bool persistAfterFinish = false, bool noClear = false, bool hasRange = false, int rangeStart = 1, int rangeEnd = -1, bool loop = false, bool noSound = false, bool hasTempo = false, double tempo = 0);
 	void stopHCMovie(bool keepPersistedFrame = false);
+	// Drop a persisted final movie frame (movienoupdate) without
+	// stopping a playing movie or its sounds. No-op mid-playback
+	// (no frame is captured yet) or when none is persisted.
+	void clearHCPersistSurface();
 	bool hcMovieIsPlaying() const { return _hcMovie != nullptr; }
 
 	void ensureMovieIsLoaded();

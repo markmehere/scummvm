@@ -75,9 +75,9 @@ bool DirectorEngine::processEvents(bool captureClick, bool skipWindowManager) {
 		// button state before any dispatch below, so a mouseDown
 		// handler that waits sees the button as down. Both ScummVM
 		// buttons map to the single Mac button.
-		if (event.type == Common::EVENT_LBUTTONDOWN || event.type == Common::EVENT_RBUTTONDOWN)
+		if (event.type == Common::EVENT_LBUTTONDOWN)
 			hc_wait_set_mouse_button_down(true);
-		else if (event.type == Common::EVENT_LBUTTONUP || event.type == Common::EVENT_RBUTTONUP)
+		else if (event.type == Common::EVENT_LBUTTONUP)
 			hc_wait_set_mouse_button_down(false);
 
 		// HyperCard pass-off: while a stack/card is showing, mouse actions
@@ -86,14 +86,14 @@ bool DirectorEngine::processEvents(bool captureClick, bool skipWindowManager) {
 		// so both ScummVM buttons map to the same HC messages; the right
 		// button additionally advances the browse sequence after this loop.
 		if (_activeCard &&
-		    (event.type == Common::EVENT_LBUTTONDOWN || event.type == Common::EVENT_RBUTTONDOWN ||
-		     event.type == Common::EVENT_LBUTTONUP || event.type == Common::EVENT_RBUTTONUP ||
+		    (event.type == Common::EVENT_LBUTTONDOWN ||
+		     event.type == Common::EVENT_LBUTTONUP ||
 		     event.type == Common::EVENT_MOUSEMOVE)) {
 			Common::Rect inner = _stage->getMacWindow()->getInnerDimensions();
 			Common::Point cardPos(event.mouse.x - inner.left, event.mouse.y - inner.top);
 			if (event.type == Common::EVENT_MOUSEMOVE)
 				hc_on_mouse_move(_activeStack, _activeCard, cardPos);
-			else if (event.type == Common::EVENT_LBUTTONDOWN || event.type == Common::EVENT_RBUTTONDOWN)
+			else if (event.type == Common::EVENT_LBUTTONDOWN)
 				hc_on_mouse_down(_activeStack, _activeCard, cardPos);
 			else
 				hc_on_mouse_up(_activeStack, _activeCard, cardPos);
@@ -234,13 +234,22 @@ void DirectorEngine::browseAdvance() {
 	// channels, as Window::setHCCard used to). Script gotos must not:
 	// showHCCard() itself stops nothing.
 	_stage->getSoundManager()->stopSound();
+	// Card lifecycle around the present, as for a script go
+	// (hc_actions.cpp): closeCard to the card being left (none on
+	// the very first present), openCard to the new one. This is
+	// also the first card a run presents, so its openCard fires
+	// here. Both are suppressed while lockmessages is on.
+	if (_activeCard)
+		hc_on_close_card(_activeStack, _activeCard);
 	showHCCard(next.stack, next.card);
 	debug("osmo browse: card #%d id %u (bkgd %u, bmap %u) shown", _browseIndex + 1,
 	      next.card ? next.card->id : 0, next.card ? next.card->bkgdid : 0, next.card ? next.card->bmapid : 0);
 
-	// A freshly shown card gets its onIdle exactly once (card script,
-	// then background's): this is where its music/sound starts.
-	hc_on_idle(next.stack, next.card);
+	// A freshly shown card gets its onOpenCard, then its onIdle
+	// exactly once (card script, then background's): this is where
+	// its per-card setup and music/sound start.
+	if (!hc_on_open_card(next.stack, next.card))
+		hc_on_idle(next.stack, next.card);
 }
 
 void DirectorEngine::processEventQUIT() {

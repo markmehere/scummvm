@@ -206,7 +206,9 @@ bool hc_render_card(MCHcstak *stack, MCHccard *card, Graphics::ManagedSurface *b
 	// ...then the card's own picture, correctly placed and with its mask
 	// absolutely obeyed, so the background shows through wherever the
 	// card picture is unmasked.
-	MCHcbmap *cardBmap = card->bmapid ? stack->getbmap(card->bmapid) : NULL;
+	// bmapid 0 = no card bitmap; bmapvisible is the script's
+	// show/hide card picture (reverted at card close).
+	MCHcbmap *cardBmap = (card->bmapvisible && card->bmapid) ? stack->getbmap(card->bmapid) : NULL;
 	if (cardBmap && cardBmap != bkgdBmap)
 		drawn = drawBmap(cardBmap, blitTo, palette, paletteSize, !drawn) || drawn;
 

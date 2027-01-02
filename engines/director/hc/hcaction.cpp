@@ -43,6 +43,7 @@
 #include "literal.h"
 #include "mcstring.h"
 #include "exec.h"
+#include "property.h" // PoC: hcResolveButtonTarget/hcParsePointString (exec-core.cpp)
 #include "hcaction-sink.h"
 
 #include "common/debug.h" // PoC: ScummVM debug() only
@@ -308,6 +309,273 @@ void MCVisualEffect::exec_ctxt(MCExecContext &ctxt) {
 		return;
 	debug("osmo hc visual: %s", t_effect.c_str());
 	t_sink->visualEffect(t_effect);
+}
+
+////////////////////////////////////////////////////////////////////////////////
+// MCShow / MCHide (trimmed from cmdss.cpp in DONOTUSEhccomplete)
+//
+// Reference parse kept, minus the OXT-Beyond "show <path> in finder"
+// reveal form. SO_OBJECT (a button chunk) and the card picture
+// execute, through the sink; the other targets (background
+// picture, palette, menu bar, all cards, ...) parse as in the
+// reference but exec as loud stubs -- there are no such objects
+// in the no-build layer yet. Reference
+// exec (exec-interface.cpp) sets P_LOCATION when an `at` point is
+// given, then P_VISIBLE; visibility on an MCHcbutton is its
+// HC_B_INVISIBLE atts bit, toggled by the sink. An optional
+// `with [visual] <effect>` runs the trimmed visual statement
+// (log-only, as everywhere in this PoC) before the visibility set.
+
+namespace {
+
+// Optional `with [visual] <effect>` after a show/hide object.
+Parse_stat hcParseShowHideEffect(MCScriptPoint &sp, MCVisualEffect *&effect) {
+	effect = nullptr;
+	Symbol_type type;
+	MCScriptPoint save(sp);
+	if (sp.next(type) != PS_NORMAL || !sp.token_is_cstring("with")) {
+		sp.restore(save);
+		return PS_NORMAL;
+	}
+	if (sp.next(type) == PS_NORMAL && sp.token_is_cstring("visual")) {
+		// effect words follow
+	} else
+		sp.backup();
+	effect = new (nothrow) MCVisualEffect;
+	if (effect == nullptr || effect->parse(sp) != PS_NORMAL)
+		return PS_ERROR;
+	return PS_NORMAL;
+}
+
+bool hcExecShowHideObject(MCExecContext &ctxt, MCChunk *chunk,
+                          MCExpression *location, MCVisualEffect *effect,
+                          bool show) {
+	Director::HcActionSink *t_sink = Director::hcGetActionSink();
+	if (t_sink == nullptr) {
+		debug("osmo hc show/hide: no action sink installed");
+		ctxt.Throw();
+		return false;
+	}
+	Director::HcLocTargetKind t_kind;
+	Common::String t_ref;
+	if (!hcResolveButtonTarget(ctxt, chunk, t_kind, t_ref)) {
+		debug("osmo hc %s: target not resolved", show ? "show" : "hide");
+		ctxt.Throw();
+		return false;
+	}
+	if (location != nullptr) {
+		Common::String t_point;
+		int32_t t_x = 0, t_y = 0;
+		if (!hcEvalAsString(ctxt, location, t_point) || !hcParsePointString(t_point, t_x, t_y)
+		        || !t_sink->setButtonLoc(t_kind, t_ref, t_x, t_y)) {
+			debug("osmo hc show: bad location '%s'", t_point.c_str());
+			ctxt.Throw();
+			return false;
+		}
+	}
+	if (effect != nullptr) {
+		effect->exec_ctxt(ctxt);
+		if (ctxt.GetExecStat() != ES_NORMAL)
+			return false;
+	}
+	if (!t_sink->setButtonVisible(t_kind, t_ref, show)) {
+		debug("osmo hc %s: target not resolved", show ? "show" : "hide");
+		ctxt.Throw();
+		return false;
+	}
+	return true;
+}
+
+} // namespace
+
+MCShow::~MCShow() {
+	delete ton;
+	delete location;
+	delete effect;
+}
+
+Parse_stat MCShow::parse(MCScriptPoint &sp) {
+	Symbol_type type;
+	const LT *te;
+
+	initpoint(sp);
+	if (sp.next(type) == PS_NORMAL) {
+		if (sp.lookup(SP_SHOW, te) == PS_NORMAL) {
+			which = (Show_object)te->which;
+			switch (which) {
+			case SO_CARD:
+			case SO_BACKGROUND:
+				if (sp.skip_token(SP_SHOW, TT_UNDEFINED, SO_PICTURE) == PS_NORMAL) {
+					card = which == SO_CARD;
+					which = SO_PICTURE;
+					return PS_NORMAL;
+				}
+				if (sp.skip_token(SP_SHOW, TT_UNDEFINED, SO_WINDOW) == PS_NORMAL) {
+					which = SO_PALETTE;
+					return PS_NORMAL;
+				}
+				sp.backup();
+				which = SO_OBJECT;
+				break;
+			case SO_ALL:
+			case SO_MARKED:
+				if (sp.skip_token(SP_FACTOR, TT_CLASS, CT_CARD) != PS_NORMAL) {
+					MCperror->add(PE_SHOW_BADTARGET, sp);
+					return PS_ERROR;
+				}
+				return PS_NORMAL;
+			case SO_GROUPS:
+				return PS_NORMAL;
+			case SO_PICTURE:
+				card = False; // PoC: the reference leaves this unset here
+				sp.skip_token(SP_FACTOR, TT_OF);
+				break;
+			case SO_WINDOW:
+				sp.backup();
+				which = SO_OBJECT;
+				break;
+			default:
+				while (sp.skip_token(SP_SHOW, TT_UNDEFINED) == PS_NORMAL)
+					;
+				if (sp.skip_token(SP_FACTOR, TT_PREP, PT_AT) == PS_NORMAL) {
+					if (sp.parseexp(False, True, &location) != PS_NORMAL) {
+						MCperror->add(PE_SHOW_BADLOCATION, sp);
+						return PS_ERROR;
+					}
+				}
+				return PS_NORMAL;
+			}
+		} else
+			sp.backup();
+	} else {
+		MCperror->add(PE_SHOW_BADTARGET, sp);
+		return PS_ERROR;
+	}
+	ton = new (nothrow) MCChunk(False);
+	if (ton->parse(sp, False) != PS_NORMAL) {
+		MCperror->add(PE_SHOW_BADTARGET, sp);
+		return PS_ERROR;
+	}
+	if (sp.skip_token(SP_FACTOR, TT_PREP, PT_AT) == PS_NORMAL) {
+		if (sp.parseexp(False, True, &location) != PS_NORMAL) {
+			MCperror->add(PE_SHOW_BADLOCATION, sp);
+			return PS_ERROR;
+		}
+	} else if (sp.skip_token(SP_FACTOR, TT_CHUNK, CT_CARD) == PS_NORMAL
+	           || sp.skip_token(SP_FACTOR, TT_CLASS, CT_CARD) == PS_NORMAL)
+		which = SO_CARD;
+	if (hcParseShowHideEffect(sp, effect) != PS_NORMAL) {
+		MCperror->add(PE_SHOW_BADEFFECT, sp);
+		return PS_ERROR;
+	}
+	return PS_NORMAL;
+}
+
+void MCShow::exec_ctxt(MCExecContext &ctxt) {
+	if (which == SO_OBJECT) {
+		hcExecShowHideObject(ctxt, ton, location, effect, true);
+		return;
+	}
+	if (which == SO_PICTURE && card) {
+		// `show card picture`: the current card's own bitmap.
+		Director::HcActionSink *t_sink = Director::hcGetActionSink();
+		if (t_sink == nullptr || !t_sink->setCardPictureVisible(true)) {
+			debug("osmo hc show: card picture target not resolved");
+			ctxt.Throw();
+		}
+		return;
+	}
+	debug("osmo hc stub: MCShow target kind %d not supported", (int)which);
+	ctxt.Throw();
+}
+
+MCHide::~MCHide() {
+	delete object;
+	delete effect;
+}
+
+Parse_stat MCHide::parse(MCScriptPoint &sp) {
+	Symbol_type type;
+	const LT *te;
+
+	initpoint(sp);
+	if (sp.next(type) == PS_NORMAL) {
+		if (sp.lookup(SP_SHOW, te) == PS_NORMAL) {
+			if (te->which == SO_CARD || te->which == SO_BACKGROUND) {
+				MCScriptPoint oldsp(sp);
+				// PoC: `hide card picture` -- the reference parse
+				// misses this (it only tries the class word below,
+				// then falls through to object resolution, where
+				// the card's picture is an object). Take the same
+				// SO_PICTURE branch MCShow takes, for the same
+				// semantics through the sink.
+				if (sp.skip_token(SP_SHOW, TT_UNDEFINED, SO_PICTURE) == PS_NORMAL) {
+					card = (Show_object)te->which == SO_CARD;
+					which = SO_PICTURE;
+					return PS_NORMAL;
+				}
+				if (sp.skip_token(SP_FACTOR, TT_CLASS, CT_CARD) == PS_NORMAL) {
+					card = (Show_object)te->which == SO_CARD;
+					which = SO_PICTURE;
+					return PS_NORMAL;
+				}
+				if (sp.skip_token(SP_SHOW, TT_UNDEFINED, SO_WINDOW) == PS_NORMAL) {
+					which = SO_PALETTE;
+					return PS_NORMAL;
+				}
+				sp = oldsp;
+				sp.backup();
+			} else {
+				which = (Show_object)te->which;
+				if (which == SO_GROUPS)
+					return PS_NORMAL;
+				if (which == SO_WINDOW) {
+					sp.backup();
+					which = SO_OBJECT;
+				} else if (which == SO_PICTURE) {
+					card = False; // PoC: the reference leaves this unset here
+					sp.skip_token(SP_FACTOR, TT_OF);
+				}
+				else {
+					while (sp.skip_token(SP_SHOW, TT_UNDEFINED) == PS_NORMAL)
+						;
+					return PS_NORMAL;
+				}
+			}
+		} else
+			sp.backup();
+	} else {
+		MCperror->add(PE_HIDE_BADTARGET, sp);
+		return PS_ERROR;
+	}
+	object = new (nothrow) MCChunk(False);
+	if (object->parse(sp, False) != PS_NORMAL) {
+		MCperror->add(PE_HIDE_BADTARGET, sp);
+		return PS_ERROR;
+	}
+	if (hcParseShowHideEffect(sp, effect) != PS_NORMAL) {
+		MCperror->add(PE_HIDE_BADEFFECT, sp);
+		return PS_ERROR;
+	}
+	return PS_NORMAL;
+}
+
+void MCHide::exec_ctxt(MCExecContext &ctxt) {
+	if (which == SO_OBJECT) {
+		hcExecShowHideObject(ctxt, object, nullptr, effect, false);
+		return;
+	}
+	if (which == SO_PICTURE && card) {
+		// `hide card picture`: the current card's own bitmap.
+		Director::HcActionSink *t_sink = Director::hcGetActionSink();
+		if (t_sink == nullptr || !t_sink->setCardPictureVisible(false)) {
+			debug("osmo hc hide: card picture target not resolved");
+			ctxt.Throw();
+		}
+		return;
+	}
+	debug("osmo hc stub: MCHide target kind %d not supported", (int)which);
+	ctxt.Throw();
 }
 
 ////////////////////////////////////////////////////////////////////////////////

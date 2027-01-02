@@ -2133,6 +2133,41 @@ Parse_stat MCProperty::parse(MCScriptPoint &sp, bool the)
 			sp.backup();
 	}
 
+	// PoC count form (reference property.cpp:1257ff, trimmed):
+	// `the number of [card|bg] buttons`. The generic chunk parse
+	// below rejects the plural class word (TT_CLASS other than
+	// marked), which used to lose the whole handler at parse
+	// time -- e.g. `repeat with x = 1 to the number of buttons`.
+	// On any mismatch, rewind and let the generic parse see it.
+	if (which == P_NUMBER)
+	{
+		MCScriptPoint t_save(sp);
+		bool t_count = false;
+		if (sp.skip_token(SP_FACTOR, TT_OF) == PS_NORMAL)
+		{
+			if (sp.next(type) == PS_NORMAL && sp.lookup(SP_FACTOR, te) == PS_NORMAL)
+			{
+				if (te->type == TT_CHUNK && (te->which == CT_BACKGROUND || te->which == CT_CARD))
+				{
+					ptype = (Chunk_term)te->which;
+					if (sp.next(type) == PS_NORMAL)
+						t_count = sp.lookup(SP_FACTOR, te) == PS_NORMAL && te->type == TT_CLASS;
+				}
+				else if (te->type == TT_CLASS)
+					t_count = true;
+			}
+			if (t_count)
+			{
+				tocount = (Chunk_term)te->which;
+				target = new (nothrow) MCChunk(False);
+				return PS_NORMAL;
+			}
+		}
+		sp.restore(t_save);
+		ptype = CT_UNDEFINED;
+		tocount = CT_UNDEFINED;
+	}
+
 	// The reference parses the `of <target>` whenever `of` follows,
 	// with or without a leading "the" (property.cpp:1241ff);
 	// `the` only gates its custom-variable fallback, omitted in
@@ -2151,14 +2186,15 @@ Parse_stat MCProperty::parse(MCScriptPoint &sp, bool the)
 	return PS_NORMAL;
 }
 
-// PoC bridge for `loc of ...`: classify the property's target chunk
+// PoC bridge for button targets (`loc of ...`, `visible of ...`,
+// show/hide): classify the target chunk
 // the way the hilite bridge in MCProperty::set does, plus button
 // names. A bare name (`bg button tape`) evaluates as a string via
 // its unqualified-literal variable, a number or variable holding
 // one as its digits, and `button id X` is marked CT_ID on the ref.
 // Me/the target carry no object ref (function F_ME/F_TARGET);
 // `card window` is a card ref with an expression and nothing else.
-static bool hcResolveLocTarget(MCExecContext &ctxt, MCChunk *chunk,
+bool hcResolveButtonTarget(MCExecContext &ctxt, MCChunk *chunk,
                                Director::HcLocTargetKind &kind, Common::String &ref)
 {
 	ref.clear();
@@ -2229,6 +2265,17 @@ static bool hcResolveLocTarget(MCExecContext &ctxt, MCChunk *chunk,
 	return false;
 }
 
+// PoC: a HyperTalk point string "x,y" (spaces tolerated).
+bool hcParsePointString(const Common::String &text, int32_t &x, int32_t &y)
+{
+	uint comma = text.findFirstOf(',');
+	if (comma == Common::String::npos)
+		return false;
+	x = atoi(text.c_str());
+	y = atoi(text.c_str() + comma + 1);
+	return true;
+}
+
 void MCProperty::eval_ctxt(MCExecContext& ctxt, MCExecValue& r_value)
 {
 	// PoC: identity properties of "this card" only -- object
@@ -2276,6 +2323,24 @@ void MCProperty::eval_ctxt(MCExecContext& ctxt, MCExecValue& r_value)
 		}
 	}
 
+	// `the number of [card|bg] buttons` (parse in MCProperty::parse):
+	// the sink counts the current card/background button list.
+	// Other count classes (fields, cards, ...) stay stubbed below.
+	if (which == P_NUMBER && tocount == CT_BUTTON)
+	{
+		Director::HcActionSink *t_sink = Director::hcGetActionSink();
+		uint32_t t_count = 0;
+		if (t_sink != nullptr && t_sink->getButtonCount(ptype == CT_BACKGROUND, t_count))
+		{
+			r_value . uint_value = t_count;
+			r_value . type = kMCExecValueTypeUInt;
+			return;
+		}
+		debug("osmo hc stub: MCProperty::eval_ctxt number of buttons unresolved");
+		ctxt.Throw();
+		return;
+	}
+
 	// `the loc of <button|me|target|card window>`: the sink resolves
 	// the target and answers with its rect centre as "x,y".
 	if (which == P_LOCATION)
@@ -2285,7 +2350,7 @@ void MCProperty::eval_ctxt(MCExecContext& ctxt, MCExecValue& r_value)
 		Common::String t_ref;
 		int32_t t_x = 0, t_y = 0;
 		if (t_sink != nullptr
-		        && hcResolveLocTarget(ctxt, target.Get(), t_kind, t_ref)
+		        && hcResolveButtonTarget(ctxt, target.Get(), t_kind, t_ref)
 		        && t_sink->getButtonLoc(t_kind, t_ref, t_x, t_y)
 		        && MCStringFormat(r_value . stringref_value, "%d,%d", (int)t_x, (int)t_y))
 		{
@@ -2293,6 +2358,27 @@ void MCProperty::eval_ctxt(MCExecContext& ctxt, MCExecValue& r_value)
 			return;
 		}
 		debug("osmo hc stub: MCProperty::eval_ctxt loc target not resolved");
+		ctxt.Throw();
+		return;
+	}
+
+	// `the visible of <button|me|target>`: the sink's atts bit, as
+	// "true"/"false" (the counterpart of show/hide).
+	if (which == P_VISIBLE)
+	{
+		Director::HcActionSink *t_sink = Director::hcGetActionSink();
+		Director::HcLocTargetKind t_kind;
+		Common::String t_ref;
+		bool t_visible = false;
+		if (t_sink != nullptr
+		        && hcResolveButtonTarget(ctxt, target.Get(), t_kind, t_ref)
+		        && t_sink->getButtonVisible(t_kind, t_ref, t_visible)
+		        && MCStringFormat(r_value . stringref_value, "%s", t_visible ? "true" : "false"))
+		{
+			r_value . type = kMCExecValueTypeStringRef;
+			return;
+		}
+		debug("osmo hc stub: MCProperty::eval_ctxt visible target not resolved");
 		ctxt.Throw();
 		return;
 	}
@@ -2308,7 +2394,7 @@ void MCProperty::set(MCExecContext& ctxt, MCExecValue p_value)
 	// Everything else keeps the stub contract (log + throw, never
 	// fake success).
 	Director::HcActionSink *t_sink = Director::hcGetActionSink();
-	if (t_sink == nullptr || (which != P_CURSOR && which != P_LOCK_MESSAGES && which != P_LOCK_RECENT && which != P_LOCK_SCREEN && which != P_HILITE && which != P_LOCATION))
+	if (t_sink == nullptr || (which != P_CURSOR && which != P_LOCK_MESSAGES && which != P_LOCK_RECENT && which != P_LOCK_SCREEN && which != P_HILITE && which != P_LOCATION && which != P_VISIBLE))
 	{
 		debug("osmo hc stub: MCProperty::set property %d", (int)which);
 		MCExecTypeRelease(p_value);
@@ -2349,7 +2435,7 @@ void MCProperty::set(MCExecContext& ctxt, MCExecValue p_value)
 	case P_LOCATION: {
 		Director::HcLocTargetKind t_kind;
 		Common::String t_ref;
-		if (!hcResolveLocTarget(ctxt, target.Get(), t_kind, t_ref))
+		if (!hcResolveButtonTarget(ctxt, target.Get(), t_kind, t_ref))
 		{
 			debug("osmo hc set: loc target not resolved");
 			ctxt.Throw();
@@ -2357,18 +2443,27 @@ void MCProperty::set(MCExecContext& ctxt, MCExecValue p_value)
 		}
 		// The value is a point string "x,y" (a literal, a variable
 		// like xy, or the loc of another button).
-		uint comma = t_text.findFirstOf(',');
-		if (comma == Common::String::npos)
+		int32_t t_x = 0, t_y = 0;
+		if (!hcParsePointString(t_text, t_x, t_y))
 		{
 			debug("osmo hc set: loc value '%s' is not a point", t_text.c_str());
 			ctxt.Throw();
 			return;
 		}
-		int32_t t_x = atoi(t_text.c_str());
-		int32_t t_y = atoi(t_text.c_str() + comma + 1);
 		if (!t_sink->setButtonLoc(t_kind, t_ref, t_x, t_y))
 		{
 			debug("osmo hc set: loc target not resolved");
+			ctxt.Throw();
+		}
+		return;
+	}
+	case P_VISIBLE: {
+		Director::HcLocTargetKind t_kind;
+		Common::String t_ref;
+		if (!hcResolveButtonTarget(ctxt, target.Get(), t_kind, t_ref)
+		        || !t_sink->setButtonVisible(t_kind, t_ref, t_text.equalsIgnoreCase("true") || t_text == "1"))
+		{
+			debug("osmo hc set: visible target not resolved");
 			ctxt.Throw();
 		}
 		return;
@@ -2380,7 +2475,7 @@ void MCProperty::set(MCExecContext& ctxt, MCExecValue p_value)
 		MCCRef *t_obj = t_chunk != nullptr ? t_chunk->getobjectref() : nullptr;
 		if (t_obj != nullptr)
 		{
-			bool t_byId = t_obj->etype == CT_ID; // `id` is etype, not ptype (see hcResolveLocTarget)
+			bool t_byId = t_obj->etype == CT_ID; // `id` is etype, not ptype (see hcResolveButtonTarget)
 			bool t_bg = t_chunk->getbackgroundref() != nullptr || t_obj->ptype == CT_BACKGROUND;
 			t_kind = t_bg ? (t_byId ? Director::kHcHiliteBgButtonId : Director::kHcHiliteBgButtonNumber)
 			              : (t_byId ? Director::kHcHiliteCardButtonId : Director::kHcHiliteCardButtonNumber);

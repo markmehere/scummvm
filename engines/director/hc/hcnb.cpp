@@ -906,6 +906,8 @@ MCHcbutton::MCHcbutton()
 {
 	name = NULL;
 	script = NULL;
+	origrect = kMCEmptyRectangle;
+	origatts = 0;
 	text = NULL;
 }
 
@@ -1372,6 +1374,7 @@ MCHccard::MCHccard()
 	hcbuttons = NULL;
 	hcfields = NULL;
 	hctexts = NULL;
+	bmapvisible = true;
 }
 
 MCHccard::~MCHccard()
@@ -1575,7 +1578,8 @@ MCHcstak::MCHcstak(char *inname)
 	  addcolors(nullptr),
 	  resourcelist(nullptr),
 	  externallist(nullptr),
-	  forksource(nullptr)
+	  forksource(nullptr),
+	  ephemeral(true)
 {
 }
 

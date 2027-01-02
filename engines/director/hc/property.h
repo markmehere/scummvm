@@ -22,6 +22,8 @@ along with LiveCode.  If not see <http://www.gnu.org/licenses/>.  */
 
 #include "express.h"
 
+#include "hcaction-sink.h" // PoC: HcLocTargetKind for the declarations below
+
 class MCChunk;
 
 struct MCPropertyTable
@@ -72,4 +74,14 @@ private:
     static MCPropertyInfo kModeProperties[];
 	static MCPropertyTable kModePropertyTable;
 };
+
+// PoC (exec-core.cpp): classify a property/show/hide target chunk
+// (`button 2`, `bg button id X`, `button "name"`, me, the target,
+// card window) for the Director sink. Shared by MCProperty (loc,
+// visible) and MCShow/MCHide (hc/hcaction.cpp).
+class MCExecContext;
+bool hcResolveButtonTarget(MCExecContext &ctxt, MCChunk *chunk,
+                           Director::HcLocTargetKind &kind, Common::String &ref);
+// PoC: parse a HyperTalk point string "x,y".
+bool hcParsePointString(const Common::String &text, int32_t &x, int32_t &y);
 #endif

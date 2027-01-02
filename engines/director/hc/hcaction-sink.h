@@ -22,9 +22,10 @@ enum HcGoMode {
 	kHcGoLastCard,
 };
 
-// What a `loc of ...` target refers to, resolved by the sink
-// against the running card/background. The loc of a button is the
-// centre of its rect; setting it moves the rect, size unchanged.
+// What a button target (`loc of ...`, `visible of ...`,
+// show/hide) refers to, resolved by the sink against the running
+// card/background. The loc of a button is the centre of its rect;
+// setting it moves the rect, size unchanged.
 enum HcLocTargetKind {
 	kHcLocTargetMe,
 	kHcLocTargetCardWindow,
@@ -123,6 +124,16 @@ public:
 	// `loc of ...` / `set loc of ...`: false = target not resolved.
 	virtual bool getButtonLoc(HcLocTargetKind kind, const Common::String &ref, int32_t &x, int32_t &y) = 0;
 	virtual bool setButtonLoc(HcLocTargetKind kind, const Common::String &ref, int32_t x, int32_t y) = 0;
+	// Visibility (the HC_B_INVISIBLE bit in the button's atts):
+	// `visible of ...`, `set the visible of ...`, show and hide.
+	// False = target not resolved.
+	virtual bool getButtonVisible(HcLocTargetKind kind, const Common::String &ref, bool &visible) = 0;
+	virtual bool setButtonVisible(HcLocTargetKind kind, const Common::String &ref, bool visible) = 0;
+	// `the number of [bg] buttons`. False = no card showing.
+	virtual bool getButtonCount(bool background, uint32_t &count) = 0;
+	// `show/hide card picture`: the current card's own bitmap
+	// visibility (not its buttons). False = no card showing.
+	virtual bool setCardPictureVisible(bool visible) = 0;
 };
 
 void hcSetActionSink(HcActionSink *sink);

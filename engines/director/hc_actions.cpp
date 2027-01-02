@@ -226,13 +226,31 @@ public:
 			return true;
 		}
 		debug("osmo hc go: card id %u", target->id);
+		// Card lifecycle, inside the gotoDepth guard so an
+		// openCard/closeCard handler that itself goes cannot
+		// recurse without bound: closeCard to the card being left
+		// (still current, before presenting), then showHCCard,
+		// then openCard to the new card, then its pseudo-idle.
+		// Both messages are suppressed while lockmessages is on
+		// (checked at dispatch time in hc_on_close/open_card, so
+		// a lock set by the closeCard handler itself applies).
+		++gotoDepth;
+		hc_on_close_card(stack, card);
 		g_director->showHCCard(targetStack, target);
+		// The sink's current card is the new one from here on, so
+		// statements after the go in this handler (`hide card
+		// picture`, button loc/show) resolve against it even when
+		// the openCard/idle dispatch below is lockmessages-
+		// suppressed (those handlers would otherwise leave the
+		// sink pointing at the card just left).
+		stack = targetStack;
+		card = target;
 		// A following `the short id of this card` in the same
 		// handler (or the new card's idle below) is the new card
 		hcSetCurrentCardId((int32_t)target->id);
 		navigated = true;
-		++gotoDepth;
-		hc_on_idle(targetStack, target);
+		if (!hc_on_open_card(targetStack, target))
+			hc_on_idle(targetStack, target);
 		--gotoDepth;
 		return true;
 	}
@@ -476,6 +494,14 @@ public:
 	}
 
 	void unlockScreen() override {
+		// Unlocking presents whatever accumulated under the lock,
+		// but a persisted movie frame is a full-window copy from
+		// before those changes (e.g. a card picture hidden under
+		// lock) and would cover them -- drop it. Done even when
+		// not locked, for a bare `unlock screen` after a
+		// persisting movie; syncLockGate covers the reset path.
+		if (Window *stage = g_director ? g_director->getStage() : nullptr)
+			stage->clearHCPersistSurface();
 		if (!lockscreen) {
 			debug("osmo hc lock: unlock screen while unlocked, ignored");
 			return;
@@ -511,9 +537,17 @@ private:
 		if (stage)
 			stage->setHCScreenLocked(lockscreen);
 		// Dropping the gate re-arms the _prev freeze in showHCCard:
-		// the next lock freezes at that lock's pre-go card.
-		if (!lockscreen && g_director)
-			g_director->_hcLockPrevFrozen = false;
+		// the next lock freezes at that lock's pre-go card. It also
+		// presents the accumulated card, so any persisted movie
+		// frame (a stale full-window copy) goes -- covers the
+		// handler-end resetLocks force-unlock, which does not
+		// come through unlockScreen().
+		if (!lockscreen) {
+			if (stage)
+				stage->clearHCPersistSurface();
+			if (g_director)
+				g_director->_hcLockPrevFrozen = false;
+		}
 	}
 
 public:
@@ -550,10 +584,9 @@ public:
 	}
 
 	// `loc of ...`: the rect centre in, the rect moved (size kept)
-	// out. The MCHcbutton is the loaded stack's own object, so the
-	// move just stays in memory for the session -- background
-	// buttons are shared by every card on that background, and a
-	// restart reloads the stack file. Nothing is written back.
+	// out, on the loaded stack's own button object. For an
+	// ephemeral (protected) stack the move does not stick:
+	// revertEphemeralStack() restores origrect at card close.
 	bool getButtonLoc(HcLocTargetKind kind, const Common::String &ref, int32_t &x, int32_t &y) override {
 		if (kind == kHcLocTargetCardWindow) {
 			x = cardWindowLoc.x;
@@ -580,6 +613,54 @@ public:
 			return false;
 		button->rect.x = (int16)(x - (int)button->rect.width / 2);
 		button->rect.y = (int16)(y - (int)button->rect.height / 2);
+		return true;
+	}
+
+	// Visibility is the HC_B_INVISIBLE bit in the button's atts
+	// (reference hc.cpp build: atts & HC_B_INVISIBLE clears
+	// F_VISIBLE). Toggling it here is enough for the rest of the
+	// engine: buttonAt's hit test and the debug frame drawing
+	// both already skip HC_B_INVISIBLE buttons, so a hidden
+	// button stops receiving events with no dispatch changes.
+	bool getButtonVisible(HcLocTargetKind kind, const Common::String &ref, bool &visible) override {
+		MCHcbutton *button = buttonForLoc(kind, ref);
+		if (!button)
+			return false;
+		visible = !(button->atts & HC_B_INVISIBLE);
+		return true;
+	}
+
+	bool setButtonVisible(HcLocTargetKind kind, const Common::String &ref, bool visible) override {
+		MCHcbutton *button = buttonForLoc(kind, ref);
+		if (!button)
+			return false;
+		if (visible)
+			button->atts &= ~HC_B_INVISIBLE;
+		else
+			button->atts |= HC_B_INVISIBLE;
+		return true;
+	}
+
+	bool setCardPictureVisible(bool visible) override {
+		if (!card)
+			return false;
+		card->bmapvisible = visible;
+		return true;
+	}
+
+	bool getButtonCount(bool background, uint32_t &count) override {
+		MCHcbkgd *bkgd = (stack && card) ? stack->getbkgd(card->bkgdid) : nullptr;
+		MCHcbutton *buttons = background ? (bkgd ? bkgd->hcbuttons : nullptr)
+		                                 : (card ? card->hcbuttons : nullptr);
+		count = 0;
+		if (!buttons)
+			return (stack && card) || background;
+		MCHcbutton *first = buttons;
+		MCHcbutton *button = first;
+		do {
+			++count;
+			button = button->next();
+		} while (button && button != first);
 		return true;
 	}
 
@@ -823,6 +904,79 @@ void hc_on_mouse_move(MCHcstak *stack, MCHccard *card, const Common::Point &card
 	// mouseWithin fires on every move while over the target (HC
 	// sends it continuously; move-driven is the PoC approximation).
 	dispatchMoveHandler(stack, card, t_target, "mouseWithin", cardPos);
+}
+
+// PoC ephemeral stacks: every button in the stack (all cards
+// and backgrounds) goes back to its imported rect/atts, and
+// every card's picture becomes visible again. Runs on every
+// navigation away from a card of the stack, after the
+// closeCard handler, whether or not messages were locked:
+// protected stacks never keep a script's button or card-
+// picture changes, not even for a brief redirection elsewhere
+// and back.
+static void revertEphemeralStack(MCHcstak *stack) {
+	if (!stack || !stack->ephemeral)
+		return;
+	auto revertButtons = [](MCHcbutton *buttons) {
+		if (!buttons)
+			return;
+		MCHcbutton *first = buttons;
+		MCHcbutton *button = first;
+		do {
+			button->revert();
+			button = button->next();
+		} while (button && button != first);
+	};
+	if (stack->hccards) {
+		MCHccard *first = stack->hccards;
+		MCHccard *card = first;
+		do {
+			card->revert();
+			revertButtons(card->hcbuttons);
+			card = card->next();
+		} while (card && card != first);
+	}
+	if (stack->hcbkgds) {
+		MCHcbkgd *first = stack->hcbkgds;
+		MCHcbkgd *bkgd = first;
+		do {
+			revertButtons(bkgd->hcbuttons);
+			bkgd = bkgd->next();
+		} while (bkgd && bkgd != first);
+	}
+}
+
+bool hc_on_close_card(MCHcstak *stack, MCHccard *card) {
+	if (!stack)
+		return false;
+	bool t_navigated = false;
+	if (card && !s_actionSink.lockmessages) {
+		// Card first, then background (the message path, as idle):
+		// most open/close handlers live on the card script, but
+		// background scripts carry them too. A goto in the card
+		// handler stops the background one (it belongs to the
+		// card being left).
+		if (runOxtHandler(stack, card, card->script, "closeCard", "card"))
+			t_navigated = true;
+		else {
+			MCHcbkgd *bkgd = stack->getbkgd(card->bkgdid);
+			if (bkgd && runOxtHandler(stack, card, bkgd->script, "closeCard", "background"))
+				t_navigated = true;
+		}
+	}
+	revertEphemeralStack(stack);
+	return t_navigated;
+}
+
+bool hc_on_open_card(MCHcstak *stack, MCHccard *card) {
+	if (!stack || !card || s_actionSink.lockmessages)
+		return false;
+	if (runOxtHandler(stack, card, card->script, "openCard", "card"))
+		return true;
+	MCHcbkgd *bkgd = stack->getbkgd(card->bkgdid);
+	if (bkgd)
+		return runOxtHandler(stack, card, bkgd->script, "openCard", "background");
+	return false;
 }
 
 void hc_on_idle(MCHcstak *stack, MCHccard *card) {

@@ -401,7 +401,11 @@ Parse_stat MCChunk::parse(MCScriptPoint &sp, bool doingthe)
 					{
 						if (curref->ptype == CT_STACK)
 							curref->etype = CT_EXPRESSION;
-						else if (sp.skip_token(SP_FACTOR, TT_PROPERTY) == PS_NORMAL)
+						// PoC HC: only "id" itself marks CT_ID. The
+						// 2-arg skip_token matches any property word,
+						// eating keyword-named controls (`button
+						// eraser`, `button brush`) as the id marker.
+						else if (sp.skip_token(SP_FACTOR, TT_PROPERTY, P_ID) == PS_NORMAL)
 							curref->etype = CT_ID;
 						else
 							curref->etype = CT_EXPRESSION;

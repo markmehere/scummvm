@@ -801,6 +801,19 @@ void Window::stopHCMovie(bool keepPersistedFrame) {
 	_hcDirty = true; // redraw the card (under any persisted frame)
 }
 
+void Window::clearHCPersistSurface() {
+	// While a movie is playing there is no persisted frame (it
+	// is captured only at finish), and clearing must not cancel
+	// that capture -- so this is a no-op mid-playback.
+	if (_hcMovie || !_hcPersistSurface)
+		return;
+	delete _hcPersistSurface;
+	_hcPersistSurface = nullptr;
+	_hcMoviePersist = false;
+	_hcDirty = true; // redraw the card without the stale frame over it
+	debug("osmo hc movie: persisted frame cleared (unlock screen)");
+}
+
 // One step of the overlay score. Played once only: a stopped score, or
 // the playhead wrapping past the last frame back to frame 1 (the score
 // engine's default loop), ends playback and returns to the card. With

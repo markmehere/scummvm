@@ -33,6 +33,11 @@ class HCActionsTestSuite : public CxxTest::TestSuite {
 			int32_t x;
 			int32_t y;
 		};
+		struct VisibleCall {
+			Director::HcLocTargetKind kind;
+			Common::String ref;
+			bool value;
+		};
 
 		Common::Array<GoCall> gos;
 		Common::Array<Director::HcPlayMovieRequest> movies;
@@ -42,6 +47,8 @@ class HCActionsTestSuite : public CxxTest::TestSuite {
 		Common::Array<HiliteCall> hilites;
 		Common::Array<LocCall> locGets;
 		Common::Array<LocCall> locSets;
+		Common::Array<VisibleCall> visibleGets;
+		Common::Array<VisibleCall> visibleSets;
 		int32_t locX = 123;
 		int32_t locY = 456;
 		Common::String cursor;
@@ -62,6 +69,12 @@ class HCActionsTestSuite : public CxxTest::TestSuite {
 			hilites.clear();
 			locGets.clear();
 			locSets.clear();
+			visibleGets.clear();
+			visibleSets.clear();
+			buttonCountRequests.clear();
+			cardPictureSets.clear();
+			fakeCardButtons = 3;
+			fakeBgButtons = 2;
 			locX = 123;
 			locY = 456;
 			cursor.clear();
@@ -152,6 +165,51 @@ class HCActionsTestSuite : public CxxTest::TestSuite {
 			call.x = x;
 			call.y = y;
 			locSets.push_back(call);
+			return true;
+		}
+
+		bool getButtonVisible(Director::HcLocTargetKind kind, const Common::String &ref, bool &visible) override {
+			// Last set for this target wins; buttons start visible.
+			visible = true;
+			for (int i = (int)visibleSets.size() - 1; i >= 0; --i) {
+				if (visibleSets[i].kind == kind && visibleSets[i].ref == ref) {
+					visible = visibleSets[i].value;
+					break;
+				}
+			}
+			VisibleCall call;
+			call.kind = kind;
+			call.ref = ref;
+			call.value = visible;
+			visibleGets.push_back(call);
+			return true;
+		}
+
+		bool setButtonVisible(Director::HcLocTargetKind kind, const Common::String &ref, bool visible) override {
+			if (kind == Director::kHcLocTargetCardWindow)
+				return false; // mirror the real sink: no button there
+			VisibleCall call;
+			call.kind = kind;
+			call.ref = ref;
+			call.value = visible;
+			visibleSets.push_back(call);
+			return true;
+		}
+
+		Common::Array<bool> buttonCountRequests;
+		uint32_t fakeCardButtons = 3;
+		uint32_t fakeBgButtons = 2;
+
+		bool getButtonCount(bool background, uint32_t &count) override {
+			buttonCountRequests.push_back(background);
+			count = background ? fakeBgButtons : fakeCardButtons;
+			return true;
+		}
+
+		Common::Array<bool> cardPictureSets;
+
+		bool setCardPictureVisible(bool visible) override {
+			cardPictureSets.push_back(visible);
 			return true;
 		}
 
@@ -660,6 +718,144 @@ public:
 		TS_ASSERT_EQUALS(_sink.locGets.size(), 1u);
 		if (_sink.locGets.size() == 1)
 			TS_ASSERT_EQUALS(_sink.locGets[0].kind, Director::kHcLocTargetCardWindow);
+	}
+
+	void test_showHideButtons() {
+		// The dump forms: card/bg by quoted name, bare name, id
+		// and number (loop variable), `at <point>` (which sets the
+		// loc first, per the reference exec), and the target.
+		TS_ASSERT(Director::hcRunHyperTalkScript("show card button \"Xmark\""));
+		TS_ASSERT(Director::hcRunHyperTalkScript("hide background button \"paint\""));
+		TS_ASSERT(Director::hcRunHyperTalkScript("show button eraser"));
+		TS_ASSERT(Director::hcRunHyperTalkScript("hide card button id 2"));
+		TS_ASSERT(Director::hcRunHyperTalkScript("hide bkgnd button id 3"));
+		TS_ASSERT(Director::hcRunHyperTalkScript("show card button bug1"));
+		{
+			bool found = false;
+			TS_ASSERT(Director::hcRunHyperTalkHandler(
+				"on mouseUp\n  get \"10,20\"\n  show card button bug1 at it\nend mouseUp", "mouseUp", found));
+			TS_ASSERT(found);
+		}
+		TS_ASSERT(Director::hcRunHyperTalkScript("repeat with x = 1 to 2\n  hide card button x\nend repeat"));
+		TS_ASSERT(Director::hcRunHyperTalkScript("hide the target"));
+
+		TS_ASSERT_EQUALS(_sink.visibleSets.size(), 10u);
+		if (_sink.visibleSets.size() != 10)
+			return;
+		TS_ASSERT_EQUALS(_sink.visibleSets[0].kind, Director::kHcLocTargetCardButtonName);
+		TS_ASSERT_EQUALS(_sink.visibleSets[0].ref, Common::String("Xmark"));
+		TS_ASSERT(_sink.visibleSets[0].value);
+		TS_ASSERT_EQUALS(_sink.visibleSets[1].kind, Director::kHcLocTargetBgButtonName);
+		TS_ASSERT_EQUALS(_sink.visibleSets[1].ref, Common::String("paint"));
+		TS_ASSERT(!_sink.visibleSets[1].value);
+		TS_ASSERT_EQUALS(_sink.visibleSets[2].kind, Director::kHcLocTargetCardButtonName);
+		TS_ASSERT_EQUALS(_sink.visibleSets[2].ref, Common::String("eraser"));
+		TS_ASSERT(_sink.visibleSets[2].value);
+		TS_ASSERT_EQUALS(_sink.visibleSets[3].kind, Director::kHcLocTargetCardButtonId);
+		TS_ASSERT_EQUALS(_sink.visibleSets[3].ref, Common::String("2"));
+		TS_ASSERT(!_sink.visibleSets[3].value);
+		TS_ASSERT_EQUALS(_sink.visibleSets[4].kind, Director::kHcLocTargetBgButtonId);
+		TS_ASSERT_EQUALS(_sink.visibleSets[4].ref, Common::String("3"));
+		TS_ASSERT(!_sink.visibleSets[4].value);
+		TS_ASSERT_EQUALS(_sink.visibleSets[5].kind, Director::kHcLocTargetCardButtonName);
+		TS_ASSERT_EQUALS(_sink.visibleSets[5].ref, Common::String("bug1"));
+		TS_ASSERT(_sink.visibleSets[5].value);
+		TS_ASSERT_EQUALS(_sink.visibleSets[6].kind, Director::kHcLocTargetCardButtonName);
+		TS_ASSERT_EQUALS(_sink.visibleSets[6].ref, Common::String("bug1"));
+		TS_ASSERT(_sink.visibleSets[6].value);
+		TS_ASSERT_EQUALS(_sink.visibleSets[7].ref, Common::String("1"));
+		TS_ASSERT_EQUALS(_sink.visibleSets[8].ref, Common::String("2"));
+		TS_ASSERT_EQUALS(_sink.visibleSets[9].kind, Director::kHcLocTargetMe);
+		TS_ASSERT(!_sink.visibleSets[9].value);
+		// `at it` moved bug1 to the point before showing it.
+		TS_ASSERT_EQUALS(_sink.locSets.size(), 1u);
+		if (_sink.locSets.size() == 1) {
+			TS_ASSERT_EQUALS(_sink.locSets[0].kind, Director::kHcLocTargetCardButtonName);
+			TS_ASSERT_EQUALS(_sink.locSets[0].ref, Common::String("bug1"));
+			TS_ASSERT_EQUALS(_sink.locSets[0].x, 10);
+			TS_ASSERT_EQUALS(_sink.locSets[0].y, 20);
+		}
+	}
+
+	void test_numberOfButtonsShowHide() {
+		// The dump idiom: sweep every card (or bg) button.
+		TS_ASSERT(Director::hcRunHyperTalkScript(
+			"repeat with x = 1 to the number of buttons\n"
+			"  show card button x\n"
+			"end repeat\n"
+			"repeat with y = 1 to the number of bg buttons\n"
+			"  hide bg button y\n"
+			"end repeat"));
+		TS_ASSERT_EQUALS(_sink.buttonCountRequests.size(), 2u);
+		if (_sink.buttonCountRequests.size() == 2) {
+			TS_ASSERT(!_sink.buttonCountRequests[0]);
+			TS_ASSERT(_sink.buttonCountRequests[1]);
+		}
+		TS_ASSERT_EQUALS(_sink.visibleSets.size(), 5u);
+		if (_sink.visibleSets.size() != 5)
+			return;
+		for (uint i = 0; i < 3; ++i) {
+			TS_ASSERT_EQUALS(_sink.visibleSets[i].kind, Director::kHcLocTargetCardButtonNumber);
+			TS_ASSERT_EQUALS(_sink.visibleSets[i].ref, Common::String::format("%u", i + 1));
+			TS_ASSERT(_sink.visibleSets[i].value);
+		}
+		for (uint i = 0; i < 2; ++i) {
+			TS_ASSERT_EQUALS(_sink.visibleSets[3 + i].kind, Director::kHcLocTargetBgButtonNumber);
+			TS_ASSERT_EQUALS(_sink.visibleSets[3 + i].ref, Common::String::format("%u", i + 1));
+			TS_ASSERT(!_sink.visibleSets[3 + i].value);
+		}
+	}
+
+	void test_visibleProperty() {
+		// `visible of` / `set the visible of`: the same atts bit
+		// show/hide toggle, including the dump's toggle idiom.
+		TS_ASSERT(Director::hcRunHyperTalkScript(
+			"global OUT\n"
+			"hide card button 2\n"
+			"put the visible of card button 2 into OUT"));
+		Common::String out;
+		TS_ASSERT(Director::hcGetGlobalString("OUT", out));
+		TS_ASSERT_EQUALS(out, Common::String("false"));
+
+		TS_ASSERT(Director::hcRunHyperTalkScript(
+			"global OUT\n"
+			"set the visible of bg button \"exit\" to not the visible of bg button \"exit\"\n"
+			"put the visible of bg button \"exit\" into OUT"));
+		TS_ASSERT(Director::hcGetGlobalString("OUT", out));
+		TS_ASSERT_EQUALS(out, Common::String("false"));
+
+		TS_ASSERT_EQUALS(_sink.visibleGets.size(), 3u);
+		TS_ASSERT_EQUALS(_sink.visibleSets.size(), 2u);
+		if (_sink.visibleSets.size() == 2) {
+			TS_ASSERT_EQUALS(_sink.visibleSets[1].kind, Director::kHcLocTargetBgButtonName);
+			TS_ASSERT_EQUALS(_sink.visibleSets[1].ref, Common::String("exit"));
+			TS_ASSERT(!_sink.visibleSets[1].value);
+		}
+	}
+
+	void test_showHideCardPicture() {
+		TS_ASSERT(Director::hcRunHyperTalkScript("hide card picture"));
+		TS_ASSERT(Director::hcRunHyperTalkScript("show card picture"));
+		// The dump pattern: go, then set the new card's picture
+		// visibility from script state, all under lock screen.
+		bool found = false;
+		TS_ASSERT(Director::hcRunHyperTalkHandler(
+			"on mouseUp\n"
+			"  lock screen\n"
+			"  go to card id 7528\n"
+			"  hide card picture\n"
+			"  unlock screen\n"
+			"end mouseUp", "mouseUp", found));
+		TS_ASSERT(found);
+		// Background picture is not wired up: loud stub, no record.
+		TS_ASSERT(!Director::hcRunHyperTalkScript("show background picture"));
+
+		TS_ASSERT_EQUALS(_sink.cardPictureSets.size(), 3u);
+		if (_sink.cardPictureSets.size() == 3) {
+			TS_ASSERT(!_sink.cardPictureSets[0]);
+			TS_ASSERT(_sink.cardPictureSets[1]);
+			TS_ASSERT(!_sink.cardPictureSets[2]);
+		}
 	}
 
 	void test_visual() {

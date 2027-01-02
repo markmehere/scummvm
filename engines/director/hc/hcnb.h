@@ -249,6 +249,14 @@ public:
     char *name;
     char *script;
 	MCRectangle rect;
+	// PoC: the imported values, snapshotted by saveorig() at
+	// import (hc_import_bridge.cpp). Scripts move/hide buttons
+	// by writing rect/atts; revert() restores these. Cosmic
+	// Osmo's stacks are protected (can't modify), so nothing a
+	// script does to a button is meant to stick: revert() runs
+	// when the card is left (hc_actions.cpp).
+	MCRectangle origrect;
+	uint16 origatts;
 	uint16 titlewidth;
 	uint16 icon;
 	uint16 id;
@@ -263,6 +271,16 @@ public:
 	MCHcbutton();
 	~MCHcbutton();
 	IO_stat parse(char *sptr, uint32 p_size);
+	void saveorig()
+	{
+		origrect = rect;
+		origatts = atts;
+	}
+	void revert()
+	{
+		rect = origrect;
+		atts = origatts;
+	}
 	MCHcbutton *next()
 	{
 		return (MCHcbutton *)MCDLlist::next();
@@ -326,11 +344,20 @@ public:
 	MCHctext *hctexts;
 	uint32 bkgdid;
 	uint32 bmapid;
+	// PoC: whether the card's own bitmap (bmapid; 0 = none) is
+	// drawn. Scripts cannot set bmapid, only show/hide the card
+	// picture, so there is no origbmapid to snapshot: revert()
+	// simply makes it visible again, as on a protected stack.
+	bool bmapvisible;
 	uint8 atts;
 	uint32 id;
 	MCHccard();
 	~MCHccard();
 	IO_stat parse(char *sptr, uint32 p_size);
+	void revert()
+	{
+		bmapvisible = true;
+	}
 	MCHccard *next()
 	{
 		return (MCHccard *)MCDLlist::next();
@@ -514,6 +541,12 @@ public:
 	MCListRef resourcelist;
 	MCListRef externallist;
 	MCStringRef forksource;
+	// PoC: protected-stack behaviour. While true (always, for
+	// now: every stack these games ship is can't-modify), all
+	// buttons revert to their imported rect/atts when a card
+	// is navigated away from -- button moves/hides never stick,
+	// not even for a brief redirection to another card.
+	bool ephemeral;
 	MCHcstak(char *inname);
 	~MCHcstak();
 	uint32 geticon(uint16 iid);

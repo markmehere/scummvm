@@ -117,6 +117,11 @@ MCStatement *MCN_new_statement(int16 which)
 	// MM-2014-02-12: [[ SecureSocket ]] Create secure statement object
 	case S_SET:
 		return new MCSet;
+	// PoC: HyperCard show/hide (trimmed, hc/hcaction.cpp)
+	case S_SHOW:
+		return new MCShow;
+	case S_HIDE:
+		return new MCHide;
 	case S_SORT:
 		return new MCSort;
 	case S_SWITCH:

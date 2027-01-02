@@ -45,6 +45,7 @@ If a link error or include leads into an excluded subsystem, remove or stub the 
 - Compilation of ScummVM can be done in the root directory of the project - `scummvm` - simply using the command `make`.
 - Unit tests can be run using `make test` but often use `.venv/bin/activate; make test/runner` because `python` is undefined on macOS.
 - Add no third-party dependencies.
+- Do NOT forget that a large number of interactions with the Director engine will be for files that do not have HyperCard stacks - these pure Director titles must continue to behave the same and work with lingo.
 
 ## Key paths
 Relative to `engines/director/` unless noted.

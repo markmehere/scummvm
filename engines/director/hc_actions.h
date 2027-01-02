@@ -25,6 +25,14 @@ void hc_on_mouse_up(MCHcstak *stack, MCHccard *card, const Common::Point &cardPo
 // pointer. cardPos is in card coordinates.
 void hc_on_mouse_move(MCHcstak *stack, MCHccard *card, const Common::Point &cardPos);
 void hc_on_idle(MCHcstak *stack, MCHccard *card);
+// Card lifecycle messages on a transition (a script `go`, or the
+// browse advance that first presents a card): closeCard to the
+// card being left, openCard to the card entered, each following
+// the message path (card, then its background). Both are
+// suppressed while lockmessages is on, exactly like idle and
+// mouseUp. Return true when a handler navigated (a goto fired).
+bool hc_on_close_card(MCHcstak *stack, MCHccard *card);
+bool hc_on_open_card(MCHcstak *stack, MCHccard *card);
 
 // Register the real (engine-backed) action sink for OXT go/visual/set.
 void hcInstallRealActionSink();
