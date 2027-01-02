@@ -384,17 +384,29 @@ Parse_stat MCChunk::parse(MCScriptPoint &sp, bool doingthe)
 								curref->ptype = curref->otype;
 								nterm = curref->otype = (Chunk_term)ite->which;
 							}
+							// PoC HC: "card window" -- the window showing
+							// the card. Marked with ptype CT_STACK and
+							// no reference expression below; the loc
+							// bridge in exec-core.cpp picks it up.
+							else if (curref->otype == CT_CARD
+							        && sp.lookup(SP_FACTOR, ite) == PS_NORMAL
+							        && ite->type == TT_CHUNK
+							        && ite->which == CT_STACK)
+								curref->ptype = CT_STACK;
 							else
 								sp.backup();
 						}
 					}
 					if (oterm == CT_UNDEFINED)
 					{
-						if (sp.skip_token(SP_FACTOR, TT_PROPERTY) == PS_NORMAL)
+						if (curref->ptype == CT_STACK)
+							curref->etype = CT_EXPRESSION;
+						else if (sp.skip_token(SP_FACTOR, TT_PROPERTY) == PS_NORMAL)
 							curref->etype = CT_ID;
 						else
 							curref->etype = CT_EXPRESSION;
-						if (sp.parseexp(curref->otype <= CT_LAST_CONTROL, False,
+						if (curref->ptype != CT_STACK
+						        && sp.parseexp(curref->otype <= CT_LAST_CONTROL, False,
 						                &curref->startpos) != PS_NORMAL)
 						{
 							MCperror->add(PE_CHUNK_NOSTARTEXP, sp);

@@ -22,6 +22,20 @@ enum HcGoMode {
 	kHcGoLastCard,
 };
 
+// What a `loc of ...` target refers to, resolved by the sink
+// against the running card/background. The loc of a button is the
+// centre of its rect; setting it moves the rect, size unchanged.
+enum HcLocTargetKind {
+	kHcLocTargetMe,
+	kHcLocTargetCardWindow,
+	kHcLocTargetCardButtonNumber,
+	kHcLocTargetCardButtonId,
+	kHcLocTargetCardButtonName,
+	kHcLocTargetBgButtonNumber,
+	kHcLocTargetBgButtonId,
+	kHcLocTargetBgButtonName,
+};
+
 enum HcHiliteTargetKind {
 	kHcHiliteMe,
 	kHcHiliteBgButtonNumber,
@@ -104,8 +118,11 @@ public:
 	// script that exits while locked cannot leak state (a frozen
 	// screen, suppressed messages) into the next handler.
 	virtual void resetLocks() = 0;
-	// ref is the evaluated button number/id from the script.
+	// ref is the evaluated button number/id/name from the script.
 	virtual bool setHilite(HcHiliteTargetKind kind, const Common::String &ref, bool value) = 0;
+	// `loc of ...` / `set loc of ...`: false = target not resolved.
+	virtual bool getButtonLoc(HcLocTargetKind kind, const Common::String &ref, int32_t &x, int32_t &y) = 0;
+	virtual bool setButtonLoc(HcLocTargetKind kind, const Common::String &ref, int32_t x, int32_t y) = 0;
 };
 
 void hcSetActionSink(HcActionSink *sink);

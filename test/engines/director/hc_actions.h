@@ -27,6 +27,12 @@ class HCActionsTestSuite : public CxxTest::TestSuite {
 			Common::String ref;
 			bool value;
 		};
+		struct LocCall {
+			Director::HcLocTargetKind kind;
+			Common::String ref;
+			int32_t x;
+			int32_t y;
+		};
 
 		Common::Array<GoCall> gos;
 		Common::Array<Director::HcPlayMovieRequest> movies;
@@ -34,6 +40,10 @@ class HCActionsTestSuite : public CxxTest::TestSuite {
 		Common::Array<int32_t> customCursors;
 		int cursorReveals = 0;
 		Common::Array<HiliteCall> hilites;
+		Common::Array<LocCall> locGets;
+		Common::Array<LocCall> locSets;
+		int32_t locX = 123;
+		int32_t locY = 456;
 		Common::String cursor;
 		bool lockmessages;
 		bool lockrecent;
@@ -50,6 +60,10 @@ class HCActionsTestSuite : public CxxTest::TestSuite {
 			customCursors.clear();
 			cursorReveals = 0;
 			hilites.clear();
+			locGets.clear();
+			locSets.clear();
+			locX = 123;
+			locY = 456;
 			cursor.clear();
 			lockmessages = false;
 			lockrecent = false;
@@ -118,6 +132,28 @@ class HCActionsTestSuite : public CxxTest::TestSuite {
 		void unlockScreen() override { lockscreen = false; }
 		bool screenLocked() const override { return lockscreen; }
 		void resetLocks() override { lockscreen = false; lockmessages = false; lockrecent = false; }
+
+		bool getButtonLoc(Director::HcLocTargetKind kind, const Common::String &ref, int32_t &x, int32_t &y) override {
+			LocCall call;
+			call.kind = kind;
+			call.ref = ref;
+			call.x = locX;
+			call.y = locY;
+			locGets.push_back(call);
+			x = locX;
+			y = locY;
+			return true;
+		}
+
+		bool setButtonLoc(Director::HcLocTargetKind kind, const Common::String &ref, int32_t x, int32_t y) override {
+			LocCall call;
+			call.kind = kind;
+			call.ref = ref;
+			call.x = x;
+			call.y = y;
+			locSets.push_back(call);
+			return true;
+		}
 
 		bool setHilite(Director::HcHiliteTargetKind kind, const Common::String &ref, bool value) override {
 			HiliteCall call;
@@ -545,29 +581,85 @@ public:
 		TS_ASSERT_EQUALS(_sink.cursor, Common::String("9"));
 	}
 
-	void test_putLocOfBgButtonIsFoundButStubbed() {
+	void test_putLocOfBgButton() {
 		// Regression (the silent carrotLoc scare):
 		// `put loc of bg button carrot into X` -- property chunk
 		// with no leading "the" -- used to fail the whole handler
 		// parse (trimmed MCProperty::parse gated the target on
 		// `the`), so the handler vanished: not found, no error,
-		// no go. It must parse and be found; execution then hits
-		// the still-stubbed loc property and fails visibly
-		// (found, !ok, following statement never runs). Real loc
-		// support is future work.
-		const char *scripts[] = {
-			"on mouseUp\n  global CARROTLOC\n  put loc of bg button carrot into CARROTLOC\n  visual dissolve\nend mouseUp",
-			"on mouseUp\n  global CARROTLOC\n  put the loc of bg button carrot into CARROTLOC\n  visual dissolve\nend mouseUp",
-			"on mouseUp\n  set loc of bg button carrot to 80,100\n  visual dissolve\nend mouseUp",
+		// no go. It must parse, be found, and now actually run:
+		// the sink answers the loc, and the following statement
+		// runs. The bare name `carrot` arrives as a name ref.
+		const char *getScripts[] = {
+			"on mouseUp\n  global CARROTLOC\n  put loc of bg button carrot into CARROTLOC\n  set cursor to CARROTLOC\n  visual dissolve\nend mouseUp",
+			"on mouseUp\n  global CARROTLOC\n  put the loc of bg button carrot into CARROTLOC\n  set cursor to CARROTLOC\n  visual dissolve\nend mouseUp",
 		};
-		for (uint i = 0; i < ARRAYSIZE(scripts); ++i) {
+		for (uint i = 0; i < ARRAYSIZE(getScripts); ++i) {
 			_sink.reset();
 			bool found = false;
-			bool ok = Director::hcRunHyperTalkHandler(scripts[i], "mouseUp", found);
+			bool ok = Director::hcRunHyperTalkHandler(getScripts[i], "mouseUp", found);
 			TS_ASSERT(found);
-			TS_ASSERT(!ok);
-			TS_ASSERT_EQUALS(_sink.visuals.size(), 0u);
+			TS_ASSERT(ok);
+			TS_ASSERT_EQUALS(_sink.visuals.size(), 1u);
+			TS_ASSERT_EQUALS(_sink.locGets.size(), 1u);
+			if (_sink.locGets.size() == 1) {
+				TS_ASSERT_EQUALS(_sink.locGets[0].kind, Director::kHcLocTargetBgButtonName);
+				TS_ASSERT_EQUALS(_sink.locGets[0].ref, Common::String("carrot"));
+			}
+			// The "x,y" string the sink answered reached the variable.
+			TS_ASSERT_EQUALS(_sink.cursor, Common::String("123,456"));
 		}
+
+		_sink.reset();
+		bool found = false;
+		TS_ASSERT(Director::hcRunHyperTalkHandler(
+			"on mouseUp\n  global CARROTLOC\n  set loc of bg button carrot to 80,100\n  visual dissolve\nend mouseUp", "mouseUp", found));
+		TS_ASSERT(found);
+		TS_ASSERT_EQUALS(_sink.visuals.size(), 1u);
+		TS_ASSERT_EQUALS(_sink.locSets.size(), 1u);
+		if (_sink.locSets.size() == 1) {
+			TS_ASSERT_EQUALS(_sink.locSets[0].kind, Director::kHcLocTargetBgButtonName);
+			TS_ASSERT_EQUALS(_sink.locSets[0].ref, Common::String("carrot"));
+			TS_ASSERT_EQUALS(_sink.locSets[0].x, 80);
+			TS_ASSERT_EQUALS(_sink.locSets[0].y, 100);
+		}
+	}
+
+	void test_locForms() {
+		// The forms the Cosmic Osmo dumps use: card/bg by number,
+		// by id (literal and via variable) and by name (bare,
+		// quoted, and through a variable holding a point), plus
+		// me/the target and the card window save/restore pair.
+		TS_ASSERT(Director::hcRunHyperTalkScript("set loc of card button 2 to 434,323"));
+		TS_ASSERT(Director::hcRunHyperTalkScript("put \"434,323\" into xy\nset loc of background button tape to xy"));
+		TS_ASSERT(Director::hcRunHyperTalkScript("set loc of background button \"piano\" to 434,323"));
+		TS_ASSERT(Director::hcRunHyperTalkScript("put 4242 into bid\nset loc of bg button id bid to 1,2"));
+		TS_ASSERT(Director::hcRunHyperTalkScript("set loc of the target to 10,20"));
+		TS_ASSERT(Director::hcRunHyperTalkScript("put the loc of card window into W"));
+		TS_ASSERT(Director::hcRunHyperTalkScript("set loc of card window to 5,6"));
+
+		TS_ASSERT_EQUALS(_sink.locSets.size(), 6u);
+		if (_sink.locSets.size() != 6)
+			return;
+		TS_ASSERT_EQUALS(_sink.locSets[0].kind, Director::kHcLocTargetCardButtonNumber);
+		TS_ASSERT_EQUALS(_sink.locSets[0].ref, Common::String("2"));
+		TS_ASSERT_EQUALS(_sink.locSets[0].x, 434);
+		TS_ASSERT_EQUALS(_sink.locSets[0].y, 323);
+		TS_ASSERT_EQUALS(_sink.locSets[1].kind, Director::kHcLocTargetBgButtonName);
+		TS_ASSERT_EQUALS(_sink.locSets[1].ref, Common::String("tape"));
+		TS_ASSERT_EQUALS(_sink.locSets[2].kind, Director::kHcLocTargetBgButtonName);
+		TS_ASSERT_EQUALS(_sink.locSets[2].ref, Common::String("piano"));
+		TS_ASSERT_EQUALS(_sink.locSets[3].kind, Director::kHcLocTargetBgButtonId);
+		TS_ASSERT_EQUALS(_sink.locSets[3].ref, Common::String("4242"));
+		TS_ASSERT_EQUALS(_sink.locSets[3].x, 1);
+		TS_ASSERT_EQUALS(_sink.locSets[3].y, 2);
+		TS_ASSERT_EQUALS(_sink.locSets[4].kind, Director::kHcLocTargetMe);
+		TS_ASSERT_EQUALS(_sink.locSets[5].kind, Director::kHcLocTargetCardWindow);
+		TS_ASSERT_EQUALS(_sink.locSets[5].x, 5);
+		TS_ASSERT_EQUALS(_sink.locSets[5].y, 6);
+		TS_ASSERT_EQUALS(_sink.locGets.size(), 1u);
+		if (_sink.locGets.size() == 1)
+			TS_ASSERT_EQUALS(_sink.locGets[0].kind, Director::kHcLocTargetCardWindow);
 	}
 
 	void test_visual() {

@@ -491,6 +491,12 @@ public:
 
 	bool getisscriptlocal() { return isscriptlocal; };
 
+	// PoC: the variable behind this varref (the loc bridge's
+	// bare-name fallback in exec-core.cpp reads its name/UQL flag).
+	// Handler varrefs carry handler+index rather than a variable,
+	// so go through fetchwholevar, which resolves both forms.
+	MCVariable *getvariable(MCExecContext &ctxt) { return fetchwholevar(ctxt); }
+
     bool set(MCExecContext& ctxt, MCValueRef p_value, MCVariableSettingStyle p_setting = kMCVariableSetInto);
     bool give_value(MCExecContext& ctxt, MCExecValue p_value, MCVariableSettingStyle p_setting = kMCVariableSetInto);
     bool replace(MCExecContext& ctxt, MCValueRef p_replacement, MCRange p_range);

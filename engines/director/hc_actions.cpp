@@ -139,6 +139,21 @@ MCHcbutton *buttonByRef(MCHcbutton *buttons, const Common::String &ref, bool byI
 	return nullptr;
 }
 
+// The first button with this name (case-insensitive), or by number
+// when the ref is all digits and no button carries that name.
+MCHcbutton *buttonByName(MCHcbutton *buttons, const Common::String &name) {
+	if (!buttons || name.empty())
+		return nullptr;
+	MCHcbutton *first = buttons;
+	MCHcbutton *button = first;
+	do {
+		if (button->name && Common::String(button->name).equalsIgnoreCase(name))
+			return button;
+		button = button->next();
+	} while (button && button != first);
+	return nullptr;
+}
+
 // The real action sink: go/visual/set cursor, lockmessages, hilite,
 // resolved against the stack/card/object dispatch currently running.
 class HcRealActionSink : public HcActionSink {
@@ -534,6 +549,67 @@ public:
 		return true;
 	}
 
+	// `loc of ...`: the rect centre in, the rect moved (size kept)
+	// out. The MCHcbutton is the loaded stack's own object, so the
+	// move just stays in memory for the session -- background
+	// buttons are shared by every card on that background, and a
+	// restart reloads the stack file. Nothing is written back.
+	bool getButtonLoc(HcLocTargetKind kind, const Common::String &ref, int32_t &x, int32_t &y) override {
+		if (kind == kHcLocTargetCardWindow) {
+			x = cardWindowLoc.x;
+			y = cardWindowLoc.y;
+			return true;
+		}
+		MCHcbutton *button = buttonForLoc(kind, ref);
+		if (!button)
+			return false;
+		x = (int)button->rect.x + button->rect.width / 2;
+		y = (int)button->rect.y + button->rect.height / 2;
+		return true;
+	}
+
+	bool setButtonLoc(HcLocTargetKind kind, const Common::String &ref, int32_t x, int32_t y) override {
+		if (kind == kHcLocTargetCardWindow) {
+			// State only: scripts save/restore the window loc around
+			// stack switches; the PoC stage window itself never moves.
+			cardWindowLoc = Common::Point(x, y);
+			return true;
+		}
+		MCHcbutton *button = buttonForLoc(kind, ref);
+		if (!button)
+			return false;
+		button->rect.x = (int16)(x - (int)button->rect.width / 2);
+		button->rect.y = (int16)(y - (int)button->rect.height / 2);
+		return true;
+	}
+
+	Common::Point cardWindowLoc;
+
+private:
+	MCHcbutton *buttonForLoc(HcLocTargetKind kind, const Common::String &ref) {
+		MCHcbkgd *bkgd = (stack && card) ? stack->getbkgd(card->bkgdid) : nullptr;
+		switch (kind) {
+		case kHcLocTargetMe:
+			return meButton;
+		case kHcLocTargetCardButtonNumber:
+			return card ? buttonByRef(card->hcbuttons, ref, false) : nullptr;
+		case kHcLocTargetCardButtonId:
+			return card ? buttonByRef(card->hcbuttons, ref, true) : nullptr;
+		case kHcLocTargetCardButtonName:
+			return card ? buttonByName(card->hcbuttons, ref) : nullptr;
+		case kHcLocTargetBgButtonNumber:
+			return bkgd ? buttonByRef(bkgd->hcbuttons, ref, false) : nullptr;
+		case kHcLocTargetBgButtonId:
+			return bkgd ? buttonByRef(bkgd->hcbuttons, ref, true) : nullptr;
+		case kHcLocTargetBgButtonName:
+			return bkgd ? buttonByName(bkgd->hcbuttons, ref) : nullptr;
+		case kHcLocTargetCardWindow:
+			return nullptr;
+		}
+		return nullptr;
+	}
+
+public:
 	Common::HashMap<Common::String, bool> _hilite;
 };
 

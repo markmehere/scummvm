@@ -1,42 +1,31 @@
 # AGENTS.md
 
 ## Goal
-Proof of concept (PoC): use a subset of OXT-Beyond C++ inside ScummVM's Macromedia Director engine to run the HyperCard stacks that are paired with Director movies such as:
+Proof of concept (PoC): use a subset of OXT-Beyond C++ inside ScummVM's Macromedia Director engine to run HyperCard stacks that are paired with Director movies such as:
 
 - *Cosmic Osmo and the Worlds Beyond the Mackerel*
 - *Spelunx and the Caves of Mr. Seudo*
-- *The Manhole*
+- *The Manhole (both Masterpiece and the first edition)*
 
 This is not an upstream PR. Working, readable code comes before ScummVM compliance. Still prefer ScummVM types and helpers, so that a later port stays tractable.
 
 ## Status
 1. **Import and untangle (done):** OXT-Beyond sources are in `engines/director/hc/`. Import more only when a needed symbol requires it.
-2. **Stand-up (current):** The importer runs through OXT code. Basic navigation, movies, sound and scripting work. The aim now is about moving scripting from 30% functional to the 98% functional.
+2. **Stand-up (current):** The importer runs through OXT code. Basic navigation, movies, sound and scripting work. The aim in this stage is about moving scripting from 20% functional to 98% functional.
 3. **Integration and polish (later):** Tighten end-to-end behaviour.
 
 ## Previous task
-Scripting has largely now been moved from the mock parser to the OXT parser but there may still be helpful code in the mock parser.
+Scripting has largely now been moved from the mock parser to the OXT parser.
 
-| | Mock parser | OXT parser |
-|---|---|---|
-| Where | `mockRunScript()` in `engines/director/hc_mock_parser.cpp` | Code in `hc/`, currently exercised from `engines/director/director.cpp` |
-| Strength | Hooked up to real engine functionality | Robust parsing and execution |
-| Weakness | Naive line-by-line execution that skips most lines | Not yet connected to anything that plays a stack |
+Much of the functionality of the OXT parser came for "free" including loops. Some, like variable management, required refinement to match with HyperTalk. You will likely still need to refer to the [reference implementation](DONOTUSEhccomplete/) of the OXT parser. Remember not to use this code directly in the project, copy it to the `hc` directory and use it there.
 
-Much of the functionality of the OXT parser came for "free" including loops. Some, like variable management, required refinement to match with HyperTalk.
-
-A useful script debugger to standard out was also added [the printer of which you can see here](hc_script_print.cpp).
+A useful script debugger was also added [the printer of which you can see here](hc_script_print.cpp).
 
 ## Current task
-The aim now is move OXT scritping from 30% to 98% functional. Some of the big missing pieces includ:
+The aim now is move OXT scripting from 60% to 98% functional. Some of the big missing pieces include:
 
-* all forms of `wait` including time-based and input based waits
-* all `visual` commands (including but not limited to card transitions)
-* some behaviour we may be able to ignore or require minimal changes like `lock`, `unlock` and `xmemory`
-* HyperTalk's very unusual behaviour that allows scripts to operate across stacks and cards in a single invocation (so a script called from the mouse down event on one card can change stack and card and then manipulate the objects on that new card)
-* adjustments to the visual style of buttons (hiding/showing/transparent/opaue)
-
-To get across the `wait` command please read the [HANDOFF.md](HANDOFF.md) from the other session.
+* All `visual` transitions we accept but don't actually implement: including 516 `unlock screen with dissolve` (or `unlock screen with visual dissolve`) and another 266 with `scroll left`, `scroll right`, `barn door open`, `barn door close`, `wipe left`, `wipe right` or `checkerboard`. And 2393 `visual <effect>` with one of the above or `iris open`.
+* Around 1200 button references we cannot execute: specifically 203 references to `loc of button`, 302 references to `loc of bg button`, 228 references to `show card button` (+32 to `show button`), 311 references to `hide card button` (+52 to `hide button`). Not to mention 1962 references to `set icon` and 103 to `get icon` because the icons are part of the button.
 
 ## Scope: 1990s HyperTalk only
 Include only:
@@ -51,7 +40,7 @@ If a link error or include leads into an excluded subsystem, remove or stub the 
 - Do not pull in the OXT runtime/IDE object graph (`MCObject`, `MCStack`, `MCCard` and related). It drags in the excluded subsystems.
 - Load stacks through the "no-build" (`hcnb`) layer: `MCHcstak`, `MCHccard`, `MCHcbmap`, `MCHcsnd`.
 - Avoid `MCAudioClip` unless strictly required.
-- Never use `MCVideoClip`. The only video is the Director movies (until we get to The Manhole Masterpiece Edition which does use QuickTime videos).
+- Never use `MCVideoClip`. The only videos are the Director movies (until we get to The Manhole Masterpiece Edition which does use QuickTime videos).
 - Prefer ScummVM for sound, media and resource forks. Standard C/C++ is fine in PoC and debug code.
 - Compilation of ScummVM can be done in the root directory of the project - `scummvm` - simply using the command `make`.
 - Unit tests can be run using `make test` but often use `.venv/bin/activate; make test/runner` because `python` is undefined on macOS.
@@ -72,8 +61,8 @@ Relative to `engines/director/` unless noted.
 | `hc/hc.cpp` | Full-build version of the importer. Reference only |
 | `hc/libfoundation/` | OXT core types and support routines |
 | `hc/util-core.cpp`, `hc/exec-core.h`, `hc/globals-core.cpp` | Interim files for the minimal engine. Add to these freely |
-| `/common/` (repo root) | ScummVM shared utilities |
-| `test/engines/director` | All unit tests related to this work |
+| `/common` (repo root) | ScummVM shared utilities |
+| `test/engines/director` (repo root) | All unit tests related to this work |
 
 Parsing starts in files such as `scriptpt`, `keywords`, `hndlrlst`, `newobj` and `operator`.
 
@@ -86,9 +75,9 @@ Parsing starts in files such as `scriptpt`, `keywords`, `hndlrlst`, `newobj` and
 
 ## Working rules
 - Change only what the current task needs. No unrelated refactoring or style fixes.
-- Stubs must log their name and set an execution error. Never fake success.
-- Read only relevant files and avoid repo-wide searches (dump-processing scripts are the exception).
-- Use `debug(...)` from `common/debug.h` sparingly: about 50 lines per run, never thousands.
+- Stubs must log their name and set an execution error. Never fake success. (Sole exception, developer-directed: `xmemory(1)` logs and returns normally — see HANDOFF.md.)
+- Read only relevant files and avoid repo-wide searches.
+- Use `debug(...)` from `common/debug.h` occassionally: about 50 lines per run, never thousands.
 - The developer will ocassionally switch to Ask or Minimal reducing the tools available to you to force you to answer questions or think about things. In these modes editing files will fail and you _must_ inform the developer you are missing _write_ permissions. _Do not keep looping_ looking for a file with write permissions you will not find one.
 
 ## When blocked or finished

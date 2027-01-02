@@ -95,6 +95,7 @@ public:
 	Chunk_term getlastchunktype(void);
 
 	// PoC: component access for the HC action bridge (hc/hcaction.cpp)
+	Functions getfunction(void) const { return function; }
 	MCCRef *getobjectref(void) const { return object; }
 	MCCRef *getbackgroundref(void) const { return background; }
 	MCCRef *getcardref(void) const { return card; }

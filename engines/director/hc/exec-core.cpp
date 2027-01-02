@@ -2151,6 +2151,84 @@ Parse_stat MCProperty::parse(MCScriptPoint &sp, bool the)
 	return PS_NORMAL;
 }
 
+// PoC bridge for `loc of ...`: classify the property's target chunk
+// the way the hilite bridge in MCProperty::set does, plus button
+// names. A bare name (`bg button tape`) evaluates as a string via
+// its unqualified-literal variable, a number or variable holding
+// one as its digits, and `button id X` is marked CT_ID on the ref.
+// Me/the target carry no object ref (function F_ME/F_TARGET);
+// `card window` is a card ref with an expression and nothing else.
+static bool hcResolveLocTarget(MCExecContext &ctxt, MCChunk *chunk,
+                               Director::HcLocTargetKind &kind, Common::String &ref)
+{
+	ref.clear();
+	if (chunk == nullptr)
+		return false;
+	Functions fn = chunk->getfunction();
+	if (fn == F_ME || fn == F_TARGET)
+	{
+		kind = Director::kHcLocTargetMe;
+		return true;
+	}
+	MCCRef *obj = chunk->getobjectref();
+	if (obj != nullptr)
+	{
+		if (obj->otype != CT_BUTTON || obj->startpos == nullptr)
+			return false;
+		bool bg = chunk->getbackgroundref() != nullptr || obj->ptype == CT_BACKGROUND;
+		MCStringRef t_str = nullptr;
+		if (ctxt.EvalExprAsStringRef(obj->startpos, EE_PROPERTY_BADEXPRESSION, t_str))
+		{
+			const char *t_cstr = t_str != nullptr ? MCStringGetCString(t_str) : nullptr;
+			if (t_cstr)
+				ref = t_cstr;
+		}
+		else
+			ctxt.IgnoreLastError();
+		MCValueRelease(t_str);
+		if (ref.empty() && obj->etype != CT_ID)
+		{
+			// A bare name (`bg button tape`): the reference parses
+			// it as an unquoted-literal variable whose value is its
+			// own name. The trimmed exec reads such a variable as
+			// empty, so fall back to the varref's name -- but only
+			// for a genuine UQL, never a variable set to empty.
+			MCVarref *t_var = obj->startpos->getrootvarref();
+			MCVariable *t_variable = t_var != nullptr ? t_var->getvariable(ctxt) : nullptr;
+			if (t_variable != nullptr && t_variable->isuql())
+			{
+				const char *t_cstr = MCStringGetCString(MCNameGetString(t_variable->getname()));
+				if (t_cstr)
+					ref = t_cstr;
+			}
+		}
+		if (ref.empty())
+			return false;
+		// `button id X`: chunk parse records CT_ID in etype (the
+		// `id` keyword), not ptype -- ptype holds CT_BACKGROUND
+		// for `bg button ...`.
+		if (obj->etype == CT_ID)
+			kind = bg ? Director::kHcLocTargetBgButtonId : Director::kHcLocTargetCardButtonId;
+		else
+		{
+			bool numeric = true;
+			for (uint i = ref[0] == '-' ? 1 : 0; i < ref.size(); ++i)
+				if (ref[i] < '0' || ref[i] > '9')
+					numeric = false;
+			kind = numeric ? (bg ? Director::kHcLocTargetBgButtonNumber : Director::kHcLocTargetCardButtonNumber)
+			               : (bg ? Director::kHcLocTargetBgButtonName : Director::kHcLocTargetCardButtonName);
+		}
+		return true;
+	}
+	MCCRef *card = chunk->getcardref();
+	if (card != nullptr && (card->ptype == CT_STACK || card->etype == CT_EXPRESSION) && chunk->getbackgroundref() == nullptr)
+	{
+		kind = Director::kHcLocTargetCardWindow;
+		return true;
+	}
+	return false;
+}
+
 void MCProperty::eval_ctxt(MCExecContext& ctxt, MCExecValue& r_value)
 {
 	// PoC: identity properties of "this card" only -- object
@@ -2198,6 +2276,27 @@ void MCProperty::eval_ctxt(MCExecContext& ctxt, MCExecValue& r_value)
 		}
 	}
 
+	// `the loc of <button|me|target|card window>`: the sink resolves
+	// the target and answers with its rect centre as "x,y".
+	if (which == P_LOCATION)
+	{
+		Director::HcActionSink *t_sink = Director::hcGetActionSink();
+		Director::HcLocTargetKind t_kind;
+		Common::String t_ref;
+		int32_t t_x = 0, t_y = 0;
+		if (t_sink != nullptr
+		        && hcResolveLocTarget(ctxt, target.Get(), t_kind, t_ref)
+		        && t_sink->getButtonLoc(t_kind, t_ref, t_x, t_y)
+		        && MCStringFormat(r_value . stringref_value, "%d,%d", (int)t_x, (int)t_y))
+		{
+			r_value . type = kMCExecValueTypeStringRef;
+			return;
+		}
+		debug("osmo hc stub: MCProperty::eval_ctxt loc target not resolved");
+		ctxt.Throw();
+		return;
+	}
+
 	debug("osmo hc stub: MCProperty::eval_ctxt property %d", (int)which);
 	ctxt.Throw();
 }
@@ -2209,7 +2308,7 @@ void MCProperty::set(MCExecContext& ctxt, MCExecValue p_value)
 	// Everything else keeps the stub contract (log + throw, never
 	// fake success).
 	Director::HcActionSink *t_sink = Director::hcGetActionSink();
-	if (t_sink == nullptr || (which != P_CURSOR && which != P_LOCK_MESSAGES && which != P_LOCK_RECENT && which != P_LOCK_SCREEN && which != P_HILITE))
+	if (t_sink == nullptr || (which != P_CURSOR && which != P_LOCK_MESSAGES && which != P_LOCK_RECENT && which != P_LOCK_SCREEN && which != P_HILITE && which != P_LOCATION))
 	{
 		debug("osmo hc stub: MCProperty::set property %d", (int)which);
 		MCExecTypeRelease(p_value);
@@ -2247,6 +2346,33 @@ void MCProperty::set(MCExecContext& ctxt, MCExecValue p_value)
 		else
 			t_sink->unlockScreen();
 		return;
+	case P_LOCATION: {
+		Director::HcLocTargetKind t_kind;
+		Common::String t_ref;
+		if (!hcResolveLocTarget(ctxt, target.Get(), t_kind, t_ref))
+		{
+			debug("osmo hc set: loc target not resolved");
+			ctxt.Throw();
+			return;
+		}
+		// The value is a point string "x,y" (a literal, a variable
+		// like xy, or the loc of another button).
+		uint comma = t_text.findFirstOf(',');
+		if (comma == Common::String::npos)
+		{
+			debug("osmo hc set: loc value '%s' is not a point", t_text.c_str());
+			ctxt.Throw();
+			return;
+		}
+		int32_t t_x = atoi(t_text.c_str());
+		int32_t t_y = atoi(t_text.c_str() + comma + 1);
+		if (!t_sink->setButtonLoc(t_kind, t_ref, t_x, t_y))
+		{
+			debug("osmo hc set: loc target not resolved");
+			ctxt.Throw();
+		}
+		return;
+	}
 	case P_HILITE: {
 		Director::HcHiliteTargetKind t_kind = Director::kHcHiliteMe;
 		Common::String t_ref;
@@ -2254,7 +2380,7 @@ void MCProperty::set(MCExecContext& ctxt, MCExecValue p_value)
 		MCCRef *t_obj = t_chunk != nullptr ? t_chunk->getobjectref() : nullptr;
 		if (t_obj != nullptr)
 		{
-			bool t_byId = t_obj->ptype == CT_ID;
+			bool t_byId = t_obj->etype == CT_ID; // `id` is etype, not ptype (see hcResolveLocTarget)
 			bool t_bg = t_chunk->getbackgroundref() != nullptr || t_obj->ptype == CT_BACKGROUND;
 			t_kind = t_bg ? (t_byId ? Director::kHcHiliteBgButtonId : Director::kHcHiliteBgButtonNumber)
 			              : (t_byId ? Director::kHcHiliteCardButtonId : Director::kHcHiliteCardButtonNumber);
